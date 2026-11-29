@@ -1,4 +1,4 @@
-# Amiaomiao's H3 Toolbox
+# ximiao H3 Toolbox
 
 面向 MiniMax H3 工作流的 ComfyUI 自定义节点集合，整合 ClipStream、H3 Long Video Manager 和 H3 提示词编排器。
 
@@ -24,13 +24,13 @@
 需要支持 ComfyUI V3 API 的 ComfyUI 版本，以及该环境中的 Python。进入 ComfyUI 的 `custom_nodes` 目录执行：
 
 ```bash
-git clone https://github.com/AraneaQwQ/ComfyUI-Amiaomiao-H3-Toolbox.git
+git clone https://github.com/AraneaQwQ/ComfyUI-ximiao-H3-Toolbox.git
 ```
 
 使用运行 ComfyUI 的 Python 安装本插件目录下的依赖：
 
 ```bash
-python -m pip install -r ComfyUI-Amiaomiao-H3-Toolbox/requirements.txt
+python -m pip install -r ComfyUI-ximiao-H3-Toolbox/requirements.txt
 ```
 
 便携版用户请使用便携版自带的 Python。安装后重启 ComfyUI，并在浏览器按 Ctrl+F5 刷新。节点位于 `Amiaomiao H3` 菜单或相应工具箱分类中。
