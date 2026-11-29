@@ -72,7 +72,6 @@ export class SettingsPanel {
     // fields: { get(name), set(name, value) } bound to the node widgets.
     constructor(fields) {
         this.fields = fields;
-        this.reference = null;  // { frames, name } from the last run, for 跟随 Video 1
         this.liveReference = { status: "missing", text: "未启用 Video 1" };
         this.popover = null;
         this.popoverAnchor = null;
@@ -88,19 +87,8 @@ export class SettingsPanel {
         if (rerender) this.render(); else this.updateResult();
     }
 
-    showResult(message) {
-        const info = message?.h3_settings?.[0];
-        if (info?.reference_frames) {
-            this.reference = { frames: info.reference_frames, name: info.reference_name || "Video 1" };
-        }
-        this.render();
-    }
-
     setReference(reference) {
         this.liveReference = reference;
-        if (reference.status === "missing" && this.value("follow_reference")) {
-            this.fields.set("follow_reference", false);
-        }
         this.render();
     }
 
@@ -272,20 +260,9 @@ export class SettingsPanel {
         const followBox = el("input");
         followBox.type = "checkbox";
         followBox.checked = follow;
-        followBox.disabled = refMissing && !follow;
-        followBox.addEventListener("change", () => {
-            if (followBox.checked && this.liveReference.status === "missing") {
-                followBox.checked = false;
-                this.render();
-                return;
-            }
-            this.set("follow_reference", followBox.checked);
-        });
+        followBox.addEventListener("change", () => this.set("follow_reference", followBox.checked));
         followToggle.append(followBox, el("span", "ahr-switch"), el("span", "", "成片长度跟随 Video 1"));
-        followToggle.classList.toggle("is-disabled", followBox.disabled);
-        followToggle.title = followBox.disabled
-            ? this.liveReference.text
-            : "成片长度跟随 Video 1。生成时多补出的尾帧，会在解码后裁掉。";
+        followToggle.title = "成片长度跟随 Video 1。生成时多补出的尾帧，会在解码后裁掉。";
 
         const refPill = el("span", `ahs-status-pill is-${this.liveReference.status}`);
         refPill.append(el("span", "ahs-status-dot"), el("span", "", this.referencePillText()));
@@ -453,7 +430,7 @@ export class SettingsPanel {
         if (live.status === "ready") return `${live.name || "Video 1"} · ${live.frames} 帧`;
         if (live.status === "estimate") return `${live.name || "Video 1"} · 约 ${live.frames} 帧`;
         if (live.status === "loading") return "读取 Video 1 中…";
-        return "未启用 Video 1";
+        return live.label || (this.value("follow_reference") ? "等待选择 Video 1" : "未启用 Video 1");
     }
 
     updateResult() {
@@ -498,17 +475,11 @@ export class SettingsPanel {
             badgeVideo = true;
             hudLenMain = `约 ${frames} 帧`;
             hudLenDetail = `${(frames / 24).toFixed(2)} 秒`;
-        } else if (follow && this.reference) {
-            const frames = secondsToLength(this.reference.frames / 24);
-            badgeText = `${this.reference.frames} → ${frames} 帧`;
-            badgeVideo = true;
-            hudLenMain = `${frames} 帧`;
-            hudLenDetail = `${(frames / 24).toFixed(2)} 秒（裁回 ${this.reference.frames} 帧）`;
         } else if (follow) {
             badgeText = "跟随 Video 1";
             badgeVideo = true;
-            hudLenMain = "跟随 Video 1";
-            hudLenDetail = "运行时按参考视频计算";
+            hudLenMain = this.referencePillText();
+            hudLenDetail = live.label ? "运行时按实际解码帧数计算" : "";
         } else {
             const frames = secondsToLength(seconds);
             badgeText = `= ${frames} 帧`;

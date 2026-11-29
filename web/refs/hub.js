@@ -199,12 +199,6 @@ function registerSettingsNode(nodeType) {
         this.h3Settings?.dispose?.();
         return removed?.apply(this, arguments);
     };
-    const executed = nodeType.prototype.onExecuted;
-    nodeType.prototype.onExecuted = function (message) {
-        const result = executed?.apply(this, arguments);
-        this.h3Settings?.showResult(message);
-        return result;
-    };
 }
 
 function registerTwoPassSigmasNode(nodeType) {
@@ -285,14 +279,14 @@ function registerTwoPassSigmasNode(nodeType) {
 async function updateSettingsReference(node) {
     const panel = node.h3Settings;
     if (!panel) return;
+    const ticket = {};
+    node.h3SettingsReferenceTicket = ticket;
     const hub = upstreamHub(node);
     const card = hub ? parseDocument(hub.widgets?.find(widget => widget.name === "references")?.value).videos.find(item => !item.skip) : null;
     if (!card?.segment_id) {
-        panel.setReference({ status: "missing", text: "没有启用的 Video 1，不能跟随参考视频" });
+        panel.setReference({ status: "missing", text: "当前没有启用的参考视频" });
         return;
     }
-    const ticket = {};
-    node.h3SettingsReferenceTicket = ticket;
     panel.setReference({ status: "loading", text: "正在读取 Video 1 时长…" });
     try {
         const path = card.source === "uploads"
@@ -307,9 +301,11 @@ async function updateSettingsReference(node) {
         const estimate = Math.round((Number(record?.duration_sec) || 0) * 24);
         if (exact > 0) panel.setReference({ status: "ready", frames: exact, name, text: `Video 1：${name} · ${exact} 帧` });
         else if (estimate > 0) panel.setReference({ status: "estimate", frames: estimate, name, text: `Video 1：${name} · 约 ${estimate} 帧（运行时按实际解码帧数）` });
-        else panel.setReference({ status: "missing", text: "读不到 Video 1 的时长，请重新选择视频" });
+        else panel.setReference({ status: "missing", label: "时长未知", text: "读不到 Video 1 的时长，请重新选择视频" });
     } catch (error) {
-        if (node.h3SettingsReferenceTicket === ticket) panel.setReference({ status: "missing", text: `读不到 Video 1：${error.message}` });
+        if (node.h3SettingsReferenceTicket === ticket) {
+            panel.setReference({ status: "missing", label: "时长未知", text: `读不到 Video 1：${error.message}` });
+        }
     }
 }
 
