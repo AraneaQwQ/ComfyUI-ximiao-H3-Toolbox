@@ -42,6 +42,12 @@ export function splitStageCards(clips) {
         completed: clips.filter(card => card.clip_stage !== "draft"),
     };
 }
+
+export function firstPassSources(clips) {
+    const descending = (a, b) => a === b ? 0 : a < b ? 1 : -1;
+    return clips.filter(card => card.variants?.[PASS_ONE]?.has_latent).sort((a, b) =>
+        descending(a.created_at || "", b.created_at || "") || descending(a.clip_id, b.clip_id));
+}
 export function isLatest(selection) {
     return ["", "latest", "auto", "default", "0"].includes(String(selection ?? "").trim().toLowerCase());
 }
@@ -88,8 +94,8 @@ export function plannedStatus({ project, mode, passes, clips, selection }) {
     passes = normalizePasses(passes);
     if (mode === MODE_NEW) return { text: `全新段落 · 保存到「${project}」`, tone: "new" };
     const target = resolveTarget(clips, selection);
-    if (target === null) return { text: `「${project}」里还没有片段，本次按全新段落生成`, tone: "new" };
-    if (target === undefined) return { text: "固定接续的片段已不在这个项目里（可能被删除）", tone: "error", missing: true };
+    if (target === null && isLatest(selection)) return { text: `「${project}」里还没有片段，本次按全新段落生成`, tone: "new" };
+    if (!target) return { text: "固定的片段无法用于当前阶段，请重新选卡", tone: "error", missing: true };
     const have = variantsOf(target);
     const shown = passes === FLOW_SINGLE ? { [PASS_ONE]: have[PASS_ONE] } : have;
     const parts = Object.entries(shown).filter(([, s]) => s !== undefined)

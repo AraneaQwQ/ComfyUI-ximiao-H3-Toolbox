@@ -3,7 +3,7 @@
 // clip_selection, passes and continuation settings), so saved workflows keep their values in place.
 import { openLibraryBrowser, relativeTime, fullTime } from "./library_browser.js";
 import { AUDIO_LENGTH_MAX, CONTEXT_LENGTHS, FLOW_DUAL, FLOW_SINGLE, LATEST, MODE_CONTINUE, MODE_NEW, PASS_ONE, PASS_TWO,
-    chainOf, isLatest, normalizeContext, normalizeMode, normalizePasses, parentLabel, plannedStatus,
+    chainOf, firstPassSources, isLatest, normalizeContext, normalizeMode, normalizePasses, parentLabel, plannedStatus, resolveTarget,
     resolutionOf, shotLabel, splitStageCards, variantsOf } from "./clip_state.js";
 
 const DENSITY_KEY = "amiaomiao.clipv2.density";
@@ -134,6 +134,8 @@ export class ClipPickerPanel {
     get assetKind() { return !this.stageWorkflow ? "v2" : this.dualStage ? "stage_dual" : "stage_single"; }
     get refineId() { return this.dualStage ? String(this.fields.get("refine_clip") || "") : ""; }
     get cards() { return [...this.clips, ...this.drafts]; }
+    get firstOnly() { return this.dualStage && Boolean(this.fields.get("draft_only")); }
+    get sources() { return this.firstOnly ? firstPassSources(this.cards) : this.clips; }
     get draftPage() { return this.dualStage && this.page === "draft"; }
     get context() {
         return normalizeContext(this.fields.get("context_length"), this.fields.get("enable_audio_context"),
@@ -182,8 +184,7 @@ export class ClipPickerPanel {
     // What the next run continues from, or null. Only meaningful in 接续前段.
     target() {
         if (this.mode !== MODE_CONTINUE) return null;
-        if (isLatest(this.selection)) return this.clips[0] || null;
-        return this.clips.find(c => c.clip_id === this.selection) || null;
+        return resolveTarget(this.sources, this.selection) || null;
     }
 
     // Picking a clip always means "continue from this one":
@@ -194,7 +195,7 @@ export class ClipPickerPanel {
         const following = isLatest(this.selection);
         const wasNew = this.mode !== MODE_CONTINUE;
         if (wasNew) this.fields.set("mode", MODE_CONTINUE);
-        if (following && clip === this.clips[0]) {
+        if (following && clip === this.sources[0]) {
             this.render();
             this.toast(wasNew ? `已切到接续前段，跟随最新：${shotLabel(clip)}`
                 : `正在跟随最新（${shotLabel(clip)}）。要固定它，关掉“跟随最新”`);
@@ -207,7 +208,7 @@ export class ClipPickerPanel {
     setFollow(on) {
         if (this.mode !== MODE_CONTINUE) this.fields.set("mode", MODE_CONTINUE);
         if (on) return this.set("clip_selection", LATEST);
-        const newest = this.clips[0];
+        const newest = this.sources[0];
         if (newest) this.set("clip_selection", newest.clip_id);
         else this.render();
     }
@@ -521,10 +522,9 @@ export class ClipPickerPanel {
         group.setAttribute("aria-label", "模式");
         const target = this.target();
         const contSub = this.loading ? "读取片段中…"
-            : !this.clips.length ? "项目为空时将自动从头生成"
-            : isLatest(this.selection) ? `跟随最新 · ${shotLabel(this.clips[0])}`
+            : isLatest(this.selection) ? this.sources.length ? `跟随最新 · ${shotLabel(this.sources[0])}` : "没有可接续片段时自动从头生成"
             : target ? `已固定 · ${shotLabel(target)}`
-            : "固定接续的片段已不在项目里";
+            : "固定片段无法用于当前阶段";
         for (const [value, title, sub, tip] of [
             [MODE_CONTINUE, "接续前段", contSub, "接着选中的片段（默认最新）往下生成；库是空的时自动按全新段落"],
             [MODE_NEW, "全新段落", "断开上下文，从头起新镜", "不接任何片段，从头生成"],
@@ -672,14 +672,15 @@ export class ClipPickerPanel {
         const plan = this.loading ? { text: "读取片段…", tone: "continue" }
             : this.refineId ? selected ? { text: `仅跑二采 · ${shotLabel(selected)}`, tone: "refine" }
                 : { text: "选中的卡片已变更，请重新选卡", tone: "error" }
-            : plannedStatus({ project: this.project, mode: this.mode, passes: this.passes, clips: this.clips, selection: this.selection });
+            : plannedStatus({ project: this.project, mode: this.mode, passes: this.firstOnly ? FLOW_SINGLE : this.passes,
+                clips: this.sources, selection: this.selection });
 
         let mainText = plan.text;
         if (!this.refineId && this.dualStage && this.fields.get("draft_only") && plan.tone !== "error" && !this.loading) {
             mainText = `${mainText} · 只跑一采存草稿`;
         }
 
-        const newest = this.clips[0];
+        const newest = this.sources[0];
         const pinned = !this.refineId && !this.loading && this.mode === MODE_CONTINUE && !isLatest(this.selection) ? this.target() : null;
         const isPinnedOld = Boolean(pinned && newest && pinned !== newest);
         const tone = isPinnedOld && plan.tone === "continue" ? "warn" : plan.tone;
@@ -691,16 +692,18 @@ export class ClipPickerPanel {
         hud.append(head, el("div", "ahc-hud-main", mainText));
 
         if (selected) {
-            const parent = this.clips.find(c => c.clip_id === selected.parent_clip_id);
+            const parent = this.cards.find(c => c.clip_id === selected.parent_clip_id);
             const size = parent && resolutionOf(parent);
-            if (parent) hud.append(el("div", "ahc-hud-sub", `接自 ${shotLabel(parent)}${size ? ` · 二采需 ${size}` : ""}`));
+            if (parent && !parent.variants?.[PASS_TWO]?.has_latent) {
+                hud.append(el("div", "ahc-hud-sub is-warn", `请先完成 ${shotLabel(parent)} 的二采`));
+            } else if (parent) hud.append(el("div", "ahc-hud-sub", `接自 ${shotLabel(parent)}${size ? ` · 二采需 ${size}` : ""}`));
             else if (selected.parent_clip_id && selected.parent_clip_id !== "[INITIAL]") {
                 hud.append(el("div", "ahc-hud-sub is-warn", "找不到原接续片段"));
             }
         } else if (isPinnedOld) {
             hud.append(el("div", "ahc-hud-sub is-warn", `已固定旧片段 ${shotLabel(pinned)}（非最新 ${shotLabel(newest)}），将从此分出新支`));
-        } else if (!this.refineId && !this.loading && this.mode === MODE_CONTINUE && !plan.missing && this.clips.length) {
-            hud.append(el("div", "ahc-hud-sub", isLatest(this.selection) ? "跟随最新 · 出新成片后自动顺延" : "已固定该镜头作为接续源"));
+        } else if (!this.refineId && !this.loading && this.mode === MODE_CONTINUE && !plan.missing && this.sources.length) {
+            hud.append(el("div", "ahc-hud-sub", isLatest(this.selection) ? this.firstOnly ? "跟随最新 · 保存草稿后自动顺延" : "跟随最新 · 出新成片后自动顺延" : "已固定该镜头作为接续源"));
         }
 
         if (plan.missing || isPinnedOld) {
@@ -769,7 +772,7 @@ export class ClipPickerPanel {
     visibleClips() {
         if (this.draftPage) return this.drafts;
         if (this.view !== "chain") return this.clips;
-        return chainOf(this.clips, this.target());
+        return chainOf(this.cards, this.target()).filter(card => card.clip_stage !== "draft");
     }
 
     // ---------- Right Stage Topbar: Underline Tabs + View/Batch/Density ----------
@@ -833,10 +836,10 @@ export class ClipPickerPanel {
 
     // ---------- Right Stage Subbar: Compact Follow Latest Toggle ----------
     followSubbar() {
-        if (this.draftPage || this.refineId) return null;
+        if ((this.draftPage && !this.firstOnly) || this.refineId) return null;
         const follow = isLatest(this.selection);
-        const newest = this.clips[0];
-        const pinned = follow ? null : this.clips.find(c => c.clip_id === this.selection);
+        const newest = this.sources[0];
+        const pinned = follow ? null : resolveTarget(this.sources, this.selection);
         const bar = el("div", `ahc-stage-subbar${this.mode === MODE_NEW ? " is-idle" : ""}`);
 
         const box = el("label", "ahc-toggle");
@@ -851,7 +854,7 @@ export class ClipPickerPanel {
 
         let detail;
         if (this.loading) detail = "正在读取片段列表…";
-        else if (!this.clips.length) detail = "库里还没有片段，首次运行将自动生成首段";
+        else if (!newest && follow) detail = "没有可接续片段，本次将生成首段";
         else if (this.mode === MODE_NEW) detail = "全新段落模式：点击任意卡片可快速切回接续";
         else if (follow) detail = `自动接最新：${shotLabel(newest)} · 点击卡片可手动固定`;
         else detail = pinned ? `已固定：${shotLabel(pinned)} · 点击其他卡片切换` : "已固定的片段不在了，请重新选卡或打开跟随最新";
@@ -1029,8 +1032,9 @@ export class ClipPickerPanel {
     card(clip) {
         const draft = clip.clip_stage === "draft";
         const refining = clip.clip_id === this.refineId && clip.stage_revision === this.fields.get("refine_revision");
-        const newest = !draft && clip === this.clips[0];
-        const continuing = !draft && !this.refineId && this.mode === MODE_CONTINUE;
+        const newest = clip === this.sources[0];
+        const canContinue = this.firstOnly ? Boolean(clip.variants?.[PASS_ONE]?.has_latent) : !draft;
+        const continuing = canContinue && !this.refineId && this.mode === MODE_CONTINUE;
         const auto = continuing && isLatest(this.selection) && newest;
         const on = refining || auto || (continuing && this.selection === clip.clip_id);
         const card = el("article", `ahc-card${on ? " is-selected" : ""}${auto ? " is-auto" : ""}${refining ? " is-refining" : ""}${clip.locked ? " is-locked" : ""}`);
@@ -1038,7 +1042,7 @@ export class ClipPickerPanel {
         card.setAttribute("aria-selected", String(on));
         card.tabIndex = 0;
         card.dataset.clipId = clip.clip_id;
-        card.title = draft || this.refineId ? "双击查看详情" : "单击接续这一段，双击查看详情";
+        card.title = !canContinue || this.refineId ? "双击查看详情" : "单击接续这一段，双击查看详情";
 
         const cover = el("div", "ahc-cover");
         const thumbUrl = this.clipThumbUrl(clip);
@@ -1067,8 +1071,8 @@ export class ClipPickerPanel {
         }
 
         if (refining) cover.append(el("span", "ahc-badge is-refining", "仅跑二采"));
-        else if (draft) cover.append(el("span", "ahc-badge is-draft", "一采草稿"));
         else if (on) cover.append(el("span", "ahc-badge", auto ? "接续 · 自动" : "接续 · 已固定"));
+        else if (draft) cover.append(el("span", "ahc-badge is-draft", "一采草稿"));
 
         if (newest) cover.append(el("span", "ahc-newest", "最新"));
         if (clip.locked) {
@@ -1143,7 +1147,7 @@ export class ClipPickerPanel {
         body.append(nameRow);
 
         const meta = el("div", "ahc-meta");
-        const parent = parentLabel(clip, this.clips);
+        const parent = parentLabel(clip, this.cards);
         meta.append(el("span", "", parent ? `接自 ${parent}` : "全新段落"), el("span", "", resolutionOf(clip)));
         body.append(meta);
 
@@ -1177,7 +1181,7 @@ export class ClipPickerPanel {
                 this.render();
                 return;
             }
-            if (draft || this.refineId) return;
+            if (!canContinue || this.refineId) return;
             this.beforeClick = { at: Date.now(), mode: this.fields.get("mode"), selection: this.selection };
             this.pick(clip);
         });
@@ -1190,7 +1194,7 @@ export class ClipPickerPanel {
                     if (this.marked.has(clip.clip_id)) this.marked.delete(clip.clip_id);
                     else this.marked.add(clip.clip_id);
                     this.render();
-                } else if (!draft && !this.refineId) this.pick(clip);
+                } else if (canContinue && !this.refineId) this.pick(clip);
             }
         });
         return card;
@@ -1367,7 +1371,7 @@ export class ClipPickerPanel {
         }
         const res = resolutionOf(clip);
         if (res) fact("分辨率", res);
-        fact("接自", parentLabel(clip, this.clips) || "全新段落");
+        fact("接自", parentLabel(clip, this.cards) || "全新段落");
         fact("生成时间", fullTime(clip.created_at) || "—");
         fact("片段 ID", clip.clip_id);
         info.append(facts);

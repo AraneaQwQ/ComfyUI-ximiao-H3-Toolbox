@@ -2633,14 +2633,11 @@ export class RefHubPanel {
             this.ensureVideoView(card);
         }
 
-        // Main Ultra-Slim Track Strip (~80px)
-        const stripRow = el("div", "hub-vid-strip");
-
+        // Layer 1: full-width preview stage. Layer 2: identity. Layer 3: settings | actions.
         const grip = el("div", "hub-row-grip hub-vid-grip", "⋮⋮");
         grip.title = "按住上下拖动排序，或拖入停用区";
         grip.setAttribute("aria-label", "拖动排序");
 
-        // Compact 16:9 Thumbnail Cover (supports click-to-play & drag-drop video upload when in uploads pool)
         const cover = el("div", "ahr-video-cover hub-vid-cover");
         if (card.view?.cover_url) {
             const image = el("img");
@@ -2654,6 +2651,7 @@ export class RefHubPanel {
             emptyCover.append(icon("video"), el("span", "", "未选片"));
             cover.append(emptyCover);
         }
+        if (!card.view?.cover_url) cover.classList.add("is-empty");
         if (uploading) {
             cover.classList.add("is-uploading");
             const busy = el("div", "ahr-upload-busy");
@@ -2666,8 +2664,17 @@ export class RefHubPanel {
             const play = el("span", "hub-vid-play");
             play.append(icon("play"));
             cover.append(play);
-            cover.addEventListener("click", preview);
-            cover.title = `点击播放 ${card.view.title || ""}`;
+            cover.addEventListener("click", () => {
+                if (cover.classList.contains("is-playing")) return;
+                const video = el("video", "hub-vid-inline");
+                Object.assign(video, { src: this.url(card.view.video_url), controls: true, autoplay: true, playsInline: true });
+                if (card.view.cover_url) video.poster = this.url(card.view.cover_url);
+                video.addEventListener("click", event => event.stopPropagation());
+                cover.classList.add("is-playing");
+                cover.append(video);
+            });
+            cover.title = `点击在卡片内播放 ${card.view.title || ""}`;
+            cover.append(iconButton("window-maximize", "放大播放", preview, "hub-vid-expand"));
         } else if (card.source !== "uploads" && !card.segment_id) {
             cover.addEventListener("click", () => {
                 this.expandedVideoDrawers.add(card.id);
@@ -2685,7 +2692,6 @@ export class RefHubPanel {
         const coverTag = result?.frames ? `${result.frames}帧` : shortDur;
         if (coverTag) cover.append(el("span", "hub-vid-dur", coverTag));
 
-        // Middle Info Column: Top (Name + Purpose + 1-click Audio Toggle), Bottom (Source/Clip/Note Summary)
         const mid = el("div", "hub-vid-mid");
         const topRow = el("div", "hub-vid-top");
 
@@ -2704,19 +2710,11 @@ export class RefHubPanel {
         }, "用途标签");
         purpose.classList.add("hub-row-purpose");
 
-        topRow.append(name, purpose);
+        topRow.append(grip, name, purpose);
 
         const subRow = el("div", "hub-vid-sub");
         const poolShort = card.source === "uploads" ? "投放池" : "裁切池";
         subRow.append(el("span", "hub-vid-src", `${poolShort} · ${card.project}`));
-        if (card.use_audio) {
-            const audioTag = silent
-                ? "静音原声"
-                : (labelInfo?.audioLabel ? `原声 → ${labelInfo.audioLabel.replace(/[<>]/g, "")}` : "携带原声");
-            const pill = el("span", `hub-vid-audio-pill${silent ? " is-warn" : ""}`);
-            pill.append(icon(silent ? "exclamation-triangle" : "volume-up"), el("span", "", audioTag));
-            subRow.append(pill);
-        }
         const factsFull = [
             card.segment_id ? `#${card.segment_id}` : "待选片",
             card.view?.facts || "",
@@ -2726,12 +2724,35 @@ export class RefHubPanel {
         if (card.note) subRow.append(el("span", "hub-vid-note-preview", card.note));
         mid.append(topRow, subRow);
 
-        // Right Actions: Compact fixed-width Pick/Collapse + Pause/Enable + Remove (zero wrapping/jumping)
-        const acts = el("div", "hub-row-acts");
+        // Settings group: carrying the original soundtrack is a binary setting, so it is a switch.
+        const ctrl = el("div", "hub-vid-ctrl");
+        const audioToggle = el("label", `hub-toggle hub-vid-audio${silent ? " is-warning" : ""}${silent && !card.use_audio ? " is-disabled" : ""}`);
+        const audioCheck = el("input");
+        audioCheck.type = "checkbox";
+        audioCheck.checked = !!card.use_audio;
+        audioCheck.disabled = silent && !card.use_audio;
+        audioCheck.setAttribute("aria-label", "携带原声");
+        audioCheck.addEventListener("change", () => {
+            card.use_audio = audioCheck.checked;
+            this.save(true);
+        });
+        audioToggle.append(audioCheck, el("span", "hub-switch"), el("span", "", silent && !card.use_audio ? "无音轨" : "携带原声"));
+        if (card.use_audio) {
+            const tag = silent ? "静音" : (labelInfo?.audioLabel ? labelInfo.audioLabel.replace(/[<>]/g, "") : "");
+            if (tag) audioToggle.append(el("code", "hub-vid-audio-tag", tag));
+        }
+        audioToggle.title = silent
+            ? (card.use_audio ? "这段视频没有音轨，开启只会送入静音" : "这段视频没有音轨")
+            : (card.use_audio
+                ? `已携带视频原声（${labelInfo?.audioDisplay || "Video Audio"}，提示词写 ${labelInfo?.audioLabel || "<Audio>"}）`
+                : "开启后携带视频原声，将占用一个 Audio 编号");
+        ctrl.append(audioToggle);
+
+        const acts = el("div", "hub-row-acts hub-vid-acts");
         const drawerBtn = el("button", `ahr-btn hub-btn hub-vid-drawer-btn${open || !card.segment_id ? " is-lit" : ""}`);
         drawerBtn.type = "button";
-        drawerBtn.title = open ? "收起选片与设置抽屉" : "展开选片、原声开关、来源池与描述";
-        drawerBtn.append(el("span", "", open ? "收起" : "选片"), icon(open ? "chevron-up" : "chevron-down"));
+        drawerBtn.title = open ? "收起选片与设置" : "展开选片、来源池与描述";
+        drawerBtn.append(icon("images"), el("span", "", open ? "收起" : "选片"), icon(open ? "chevron-up" : "chevron-down"));
         drawerBtn.addEventListener("click", event => {
             event.stopPropagation();
             if (this.expandedVideoDrawers.has(card.id)) this.expandedVideoDrawers.delete(card.id);
@@ -2740,28 +2761,22 @@ export class RefHubPanel {
         });
         acts.append(drawerBtn);
 
-        const toggleBtn = el("button", `ahr-btn hub-btn${card.skip ? " is-accent" : ""}`, card.skip ? "启用" : "停");
-        toggleBtn.type = "button";
+        const toggleBtn = textButton(card.skip ? "启用" : "停用", card.skip ? "play" : "pause",
+            () => this.applyPlace("video", card.id, !card.skip, Infinity),
+            `hub-btn hub-vid-skip${card.skip ? " is-accent" : ""}`);
         toggleBtn.title = card.skip ? "启用：加入输出并分配编号" : "停用：保留卡片，但不输出、不占编号";
-        toggleBtn.addEventListener("click", event => { event.stopPropagation(); this.applyPlace("video", card.id, !card.skip, Infinity); });
 
-        const delBtn = el("button", "ahr-icon-btn hub-icon-btn is-danger hub-row-del", "×");
-        delBtn.type = "button";
-        delBtn.title = "移除卡片（文件不会被删除）";
-        delBtn.setAttribute("aria-label", "移除卡片");
-        delBtn.addEventListener("click", event => {
-            event.stopPropagation();
+        const delBtn = iconButton("trash", "移除卡片（文件不会被删除）", () => {
             this.expandedVideoDrawers.delete(card.id);
             removeCard(this.doc, "video", card.id);
             this.save(true);
-        });
-        acts.append(toggleBtn, delBtn);
+        }, "hub-icon-btn is-danger hub-row-del");
+        acts.append(toggleBtn, el("span", "hub-vid-sep"), delBtn);
+        ctrl.append(acts);
 
-        topRow.append(acts);
-        stripRow.append(grip, cover, mid);
-        node.append(stripRow);
+        node.append(cover, mid, ctrl);
 
-        // Expandable Drawer: Source Pool + Project Library + Independent Audio Button + Upload/Size + Note + Filmstrip
+        // Expandable Drawer: Source Pool + Project Library + Upload/Size + Note + Filmstrip
         if (open) {
             const drawer = el("div", "hub-vid-drawer");
 
@@ -2802,32 +2817,6 @@ export class RefHubPanel {
                 this.projects.delete(card.source);
                 this.render();
             }, "hub-icon-btn hub-vid-drawer-ico"));
-
-            const audioBtn = el("button", `ahr-btn hub-btn hub-vid-drawer-ctl hub-vid-audio-btn${card.use_audio ? (silent ? " is-warn" : " is-on") : ""}`);
-            audioBtn.type = "button";
-            audioBtn.setAttribute("aria-pressed", String(!!card.use_audio));
-            if (silent && !card.use_audio) {
-                audioBtn.disabled = true;
-                audioBtn.title = "这段视频没有音轨";
-                audioBtn.append(icon("volume-off"), el("span", "", "无音轨"));
-            } else if (silent && card.use_audio) {
-                audioBtn.title = "这段视频没有音轨，开启只会送入静音，点击关闭";
-                audioBtn.append(icon("exclamation-triangle"), el("span", "", "静音原声（关闭）"));
-            } else if (card.use_audio) {
-                const audioLbl = labelInfo?.audioLabel ? ` → ${labelInfo.audioLabel.replace(/[<>]/g, "")}` : "";
-                audioBtn.title = `已携带视频原声（${labelInfo?.audioDisplay || "Video Audio"}，提示词写 ${labelInfo?.audioLabel || "<Audio>"}）· 点击关闭`;
-                audioBtn.append(icon("volume-up"), el("span", "", `携带原声${audioLbl}`));
-            } else {
-                audioBtn.title = "点击携带视频原声（将占用一个 Audio 编号）";
-                audioBtn.append(icon("volume-off"), el("span", "", "携带原声"));
-            }
-            audioBtn.addEventListener("click", event => {
-                event.stopPropagation();
-                if (silent && !card.use_audio) return;
-                card.use_audio = !card.use_audio;
-                this.save(true);
-            });
-            srcRow.append(audioBtn);
 
             if (card.source === "uploads") {
                 srcRow.append(textButton("投放视频", "upload", () => this.uploadVideo(card), "hub-btn hub-vid-drawer-ctl"));

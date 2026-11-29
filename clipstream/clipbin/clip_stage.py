@@ -10,7 +10,7 @@ import os
 from comfy_api.latest import io
 
 from .clip_bin_manager import filter_clips_by_kind, get_project_dir, load_project_index, stage_card_category
-from .v2_core import (FLOW_DUAL, FLOW_SINGLE, LATEST, MODE_CONTINUE, is_latest, normalize_mode,
+from .v2_core import (FLOW_SINGLE, LATEST, MODE_CONTINUE, is_latest, normalize_mode,
                       normalize_passes, resolve_target, shot_label)
 
 LOGGER = logging.getLogger(__name__)
@@ -127,26 +127,33 @@ def _recipe(graph):
 
 
 def _restore(graph, recipe):
+    """Put the draft's recorded literals (prompt, seed, references, generation settings) back.
+
+    Everything else comes from the current workflow, so adding a LoRA, changing chunk or
+    sampler settings, or editing other nodes does not block a second pass. Real
+    incompatibilities are still caught: the graph shape checks in plan_submission, the
+    continuation size check, and the frame/size checks inside "H3 二采准备".
+    """
     if not isinstance(recipe, dict) or recipe.get("version") != 1 or not isinstance(recipe.get("inputs"), dict):
         raise _fail("这张卡没有可用的二采设置", "卡片里没有记录一采时的设置（可能是旧版本生成的，或记录已损坏）。",
                     "换一张卡做二采，或用当前工作流重新抽这一段的一采。")
-    mismatch = _fail("当前工作流与这张卡不匹配",
-                     "这张卡记录的节点在当前工作流里不存在或类型变了（例如删过、换过节点，或打开的是另一个工作流）。",
-                     "打开生成这张卡时的工作流再运行二采；或用当前工作流重新抽一采。")
+    skipped = []
     for nid, fields in recipe["inputs"].items():
         node = graph.get(nid)
-        if not node or not isinstance(fields, dict):
-            raise mismatch
+        if not node or not isinstance(fields, dict) or not SNAPSHOT.get(node["class_type"]):
+            skipped.append(nid)
+            continue
         for name, value in fields.items():
             if name not in SNAPSHOT.get(node["class_type"], ()) or name not in node["inputs"] \
                     or not _literal(value) or not _literal(node["inputs"][name]):
-                raise mismatch
+                skipped.append(f"{nid}.{name}")
+                continue
             node["inputs"][name] = value
+    if skipped:
+        LOGGER.info("H3 draft second pass: recorded settings not restored for %s (node removed or rewired)",
+                    ", ".join(skipped))
     if _recipe(graph)["digest"] != recipe.get("digest"):
-        raise _fail("工作流改动过，无法按这张卡重跑二采",
-                    "二采必须沿用抽卡时的模型、采样参数和连线，现在有一项与当时不同。"
-                    "提示词、种子、参考素材、生成设置会自动还原，不算改动。",
-                    "把改过的模型、采样参数或连线改回去再运行；或者用现在的设置重新抽一采。")
+        LOGGER.info("H3 draft second pass: workflow differs from the draft; using the current workflow settings")
 
 
 def get_stage_card(project, clip_id, revision):
@@ -173,10 +180,13 @@ def stage_parent(project, card):
         return None
     cards = load_project_index(project).get("clips", [])
     parent = next((c for c in filter_clips_by_kind(project, cards, "stage_dual") if c["clip_id"] == parent_id), None)
-    if not parent or not parent.get("variants", {}).get("二采", {}).get("has_latent"):
-        raise _fail("上一段已不存在或没有二采结果",
-                    "这张卡当初是接在上一段之后抽的，二采也要用上一段的二采 latent 才能接上。",
-                    "恢复上一段或先补完它的二采；不需要接续的话，改为「全新段落」重新抽卡。")
+    if not parent:
+        raise _fail("找不到草稿接续的上一段", "原接续卡已被移除，或其 latent 文件不可用。",
+                    "恢复原卡片；也可以重新选择接续源后抽一采。")
+    if not parent.get("variants", {}).get("二采", {}).get("has_latent"):
+        raise _fail(f"请先完成「{shot_label(parent)}」的二采",
+                    "这张草稿的二采需要读取原接续片段的二采 latent。",
+                    f"先选「{shot_label(parent)}」补二采，保存后再补当前这张。")
     return parent
 
 
@@ -249,7 +259,6 @@ def plan_submission(graph):
         raise _fail(f"「H3 片段选择」有 {len(pickers)} 个", "抽卡只能由一个片段选择决定跑哪一步。",
                     "只保留一个，其余删除或静音。")
     graph = copy.deepcopy(graph)
-    _closure(graph, graph)
     picker = pickers[0]
     savers = [nid for nid, node in graph.items() if node["class_type"] == SAVER]
     if len(savers) != 1:
@@ -275,7 +284,7 @@ def plan_submission(graph):
     stage = "single" if flow == FLOW_SINGLE else "second" if refine_id else "first" if pin.get("draft_only") else "full"
     plan = {"stage": stage}
 
-    if flow == FLOW_DUAL:
+    if stage in ("full", "second"):
         second = _wired(sin, "latent_2")
         second_video = _wired(sin, "video")
         second_path = _closure(graph, [second[0]])
@@ -319,7 +328,7 @@ def plan_submission(graph):
             graph = replay
         else:
             plan["recipe"] = _recipe(replay)
-            if stage == "full" and normalize_mode(pin.get("mode")) == MODE_CONTINUE:
+            if normalize_mode(pin.get("mode")) == MODE_CONTINUE:
                 requested = _second_size(graph, prep[0])
                 check_second_size(continued_card(project, pin.get("clip_selection", LATEST)), requested)
                 plan["second_size"] = requested
@@ -335,8 +344,11 @@ def plan_submission(graph):
             raise _fail("草稿视频接到了二采", "只跑一采时，片段保存的 draft_video 必须只来自一采。",
                         "把一采解码出的视频接到片段保存的 draft_video。")
         graph = _slice(graph, reach)
+        if stage == "first":
+            plan["recipe"] = _recipe(graph)
     if stage == "full":
         sin.pop("draft_video", None)
+        _closure(graph, graph)
     graph[picker]["inputs"]["stage_plan"] = json.dumps(plan, ensure_ascii=False)
     # Removing all unneeded nodes also protects hosts that do not support partial targets.
     # Keep every original output for normal dual mode (compare, cache cleanup, etc.).

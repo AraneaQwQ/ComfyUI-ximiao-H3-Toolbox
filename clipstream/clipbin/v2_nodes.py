@@ -62,25 +62,33 @@ logger = logging.getLogger("minimax_clip_bin_v2")
 ClipLink = io.Custom("H3_CLIP_LINK")
 
 
-def _cards(project: str, selection_kind: str = "v2") -> List[Dict[str, Any]]:
+def _cards(project: str, selection_kind: str = "v2", first_only=False) -> List[Dict[str, Any]]:
     """Newest first; dual cards plus original single-Saver cards (read as 一采 only)."""
     index = load_project_index(project)
     project_dir = get_project_dir(project)
     out = []
     for clip in filter_clips_by_kind(project, index.get("clips", []), selection_kind):
         folder = os.path.join(project_dir, clip["clip_id"])
-        if selection_kind == "stage_dual" and stage_card_category(folder, clip) != "dual":
-            continue
+        if selection_kind == "stage_dual":
+            category = stage_card_category(folder, clip)
+            if category != "dual" and not (first_only and category == "draft"):
+                continue
+            if first_only and not clip.get("variants", {}).get("一采", {}).get("has_latent"):
+                continue
         out.append({**clip, "_kind": clip_asset_kind(folder)})
+    if first_only:
+        # Completing an earlier draft must not move the first-pass chain backwards.
+        out.sort(key=lambda c: (c.get("created_at") or "", c["clip_id"]), reverse=True)
     return out
 
 
-def _load(project: str, clip: Dict[str, Any]):
+def _load(project: str, clip: Dict[str, Any], first_only=False):
     """(latent_一采, latent_二采, tail frame tensor or None) for one card."""
     if clip.get("_kind") == "single":
         video, audio, tail, _first, _meta = load_clip_asset(project, clip["clip_id"])
         return pack_av_latent(video, audio), None, tail
-    data = load_dual_clip_asset(project, clip["clip_id"])
+    data = (load_dual_clip_asset(project, clip["clip_id"], variants=("一采",))
+            if first_only else load_dual_clip_asset(project, clip["clip_id"]))
     first = data["variants"].get("一采", {})
     second = data["variants"].get("二采", {})
     tail = second.get("tail_frame") if second.get("tail_frame") is not None else first.get("tail_frame")
@@ -145,7 +153,7 @@ class H3ClipPickerV2(io.ComfyNode):
 
     @classmethod
     def _pick(cls, project_name, mode, clip_selection, passes, context_length, enable_audio_context,
-              audio_context_length, selection_kind="v2", second_size=None):
+              audio_context_length, selection_kind="v2", second_size=None, first_only=False):
         project = (project_name or "Default_Project").strip()
         mode = normalize_mode(mode)
         passes = normalize_passes(passes)
@@ -153,7 +161,7 @@ class H3ClipPickerV2(io.ComfyNode):
         target = None
         empty_fallback = False
         if mode == MODE_CONTINUE:
-            cards = _cards(project, selection_kind)
+            cards = _cards(project, selection_kind, first_only) if first_only else _cards(project, selection_kind)
             if not cards and selection_kind != "v2" and clip_selection not in ("", LATEST):
                 raise ValueError("固定的接续片段不在当前工作流的片段库。请重新选择，或打开「跟随最新」。")
             target = resolve_target(cards, clip_selection)
@@ -166,17 +174,20 @@ class H3ClipPickerV2(io.ComfyNode):
             link = make_link(project, MODE_NEW, None, status, passes, context)
             return io.NodeOutput(None, None, link, placeholder,
                                  ui={"h3_clip_v2": [{"status": status, "target": "", "empty": empty_fallback}]})
-        latent_a, latent_b, tail = _load(project, target)
+        latent_a, latent_b, tail = _load(project, target, first_only=True) if first_only else _load(project, target)
+        if first_only and latent_a is None:
+            raise ValueError("上一段的一采 latent 不可用，请重新选择接续片段。")
         if passes == FLOW_SINGLE:
             latent_b = None
-        status = picker_status(project, mode, target, False, latent_b is None, passes)
+        status = picker_status(project, mode, target, False, latent_b is None,
+                               FLOW_SINGLE if first_only else passes)
         if tail is None:
             tail = pil_to_tensor(create_placeholder_card(shot_label(target), "尾帧"))
         link = make_link(project, MODE_CONTINUE, target, status, passes, context)
         logger.info("[Clip Picker v2] %s", status)
         return io.NodeOutput(latent_a, latent_b, link, tail,
                              ui={"h3_clip_v2": [{"status": status, "target": target["clip_id"],
-                                                 "missing_second": passes == FLOW_DUAL and latent_b is None}]})
+                                                 "missing_second": not first_only and passes == FLOW_DUAL and latent_b is None}]})
 
 
 def _video_frames(path: str):
@@ -331,7 +342,7 @@ class H3ClipStagePicker(H3ClipPickerV2):
                                  ui={"h3_clip_v2": [{"status": status, "stage": "second"}]})
         kind = "stage_single" if plan["stage"] == "single" else "stage_dual"
         result = cls._pick(project, mode, clip_selection, passes, context_length, enable_audio_context,
-                           audio_context_length, kind, plan.get("second_size"))
+                           audio_context_length, kind, plan.get("second_size"), first_only=plan["stage"] == "first")
         a, b, link, tail = result.args
         link["stage_plan"] = plan
         return io.NodeOutput(a, b, link, tail, None, ui=result.ui)

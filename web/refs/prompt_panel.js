@@ -568,6 +568,7 @@ export class PromptPanel {
         parts.push(document.createTextNode("\n"));
         this.backdrop.replaceChildren(...parts);
         this.markFields();
+        this.paintNativeHighlights();
         this.syncMetrics();
 
         this.warning.replaceChildren();
@@ -619,6 +620,37 @@ export class PromptPanel {
             }
             lineStart = value.endsWith("\n");
         }
+    }
+
+    clearNativeHighlights() {
+        for (const [name, range] of this.nativeRanges || []) {
+            const group = CSS.highlights.get(name);
+            group?.delete(range);
+            if (group?.size === 0) CSS.highlights.delete(name);
+            range.disconnect?.();
+        }
+        this.nativeRanges = [];
+    }
+
+    paintNativeHighlights() {
+        if (!this.input.createValueRange || !globalThis.Highlight || !globalThis.CSS?.highlights) return;
+        this.clearNativeHighlights();
+        let offset = 0;
+        const walker = document.createTreeWalker(this.backdrop, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+            const node = walker.currentNode;
+            const end = offset + node.length;
+            const token = node.parentElement.closest("mark, .ahp-dline");
+            if (token && end > offset) {
+                const name = "ximiao-prompt-" + token.className;
+                const range = this.input.createValueRange(offset, end);
+                if (!CSS.highlights.has(name)) CSS.highlights.set(name, new Highlight());
+                CSS.highlights.get(name).add(range);
+                this.nativeRanges.push([name, range]);
+            }
+            offset = end;
+        }
+        this.backdrop.style.display = "none";
     }
 
     syncMetrics() {
@@ -856,6 +888,7 @@ export class PromptPanel {
     }
 
     dispose() {
+        this.clearNativeHighlights();
         clearTimeout(this.copyTimer);
         if (this.metricsRaf) cancelAnimationFrame(this.metricsRaf);
         this.metricsRaf = 0;
