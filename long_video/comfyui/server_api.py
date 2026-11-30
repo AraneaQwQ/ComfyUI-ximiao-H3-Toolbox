@@ -441,7 +441,7 @@ def register_h3lvm_routes() -> None:
             return web.json_response({"error": "Invalid preset"}, status=400)
         except OSError:
             logger.exception("Failed to save reference preset")
-            return web.json_response({"error": "保存失败：没有写入权限或文件正被占用，请稍后重试。"}, status=409)
+            return web.json_response({"error": "无法写入参考素材项目，请检查 ComfyUI 输出目录的挂载、剩余空间和写入权限。"}, status=500)
         return web.json_response(result, headers={"Cache-Control": "no-store"})
 
     @routes.post("/amiaomiao_h3/lvm/ref_presets/remove_card")

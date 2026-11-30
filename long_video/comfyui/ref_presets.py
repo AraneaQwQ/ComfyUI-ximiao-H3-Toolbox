@@ -414,58 +414,6 @@ def _collect_all_referenced_paths(
     return referenced
 
 
-def prune_unreferenced_project_files(
-    kind: Any,
-    project: Any,
-    *,
-    extra_keep_entries: Optional[List[Dict[str, Any]]] = None,
-) -> List[str]:
-    """Delete files in ``input/amiaomiao-h3-refs/<kind>/<project>`` not referenced by any preset.
-
-    Only acts on managed project directories (that have a valid ``h3lvm_references.json``).
-    Never deletes files from unmanaged folders, subdirectories, hidden files, or symlinks.
-    """
-    kind = check_kind(kind)
-    name = sanitize_project_name(project)
-    if not os.path.isfile(preset_path(kind, name)):
-        return []
-    proj_dir = input_project_dir(kind, name, create=False)
-    if not os.path.isdir(proj_dir) or _is_reparse_or_symlink(proj_dir):
-        return []
-    media_root_real = os.path.realpath(input_media_dir(kind))
-    proj_real = os.path.realpath(proj_dir)
-    try:
-        if proj_real == media_root_real or os.path.commonpath([media_root_real, proj_real]) != media_root_real:
-            return []
-    except ValueError:
-        return []
-
-    referenced = _collect_all_referenced_paths(kind, extra_entries=extra_keep_entries)
-    if referenced is None:
-        return []
-
-    pruned: List[str] = []
-    try:
-        with os.scandir(proj_dir) as entries:
-            for item in entries:
-                if item.name.startswith("."):
-                    continue
-                if item.is_symlink() or _is_reparse_or_symlink(item.path):
-                    continue
-                if not item.is_file(follow_symlinks=False):
-                    continue
-                norm = os.path.normcase(os.path.realpath(item.path))
-                if norm not in referenced:
-                    try:
-                        os.remove(item.path)
-                        pruned.append(item.name)
-                    except OSError as exc:
-                        logger.warning("[H3 Ref Libraries] Could not prune unreferenced file %s: %s", item.path, exc)
-    except OSError as exc:
-        logger.warning("[H3 Ref Libraries] Could not scan project media dir %s: %s", proj_dir, exc)
-    return pruned
-
-
 def save_references(kind: Any, project: Any, entries: Any, expected_revision=_UNCONDITIONAL) -> Dict[str, Any]:
     """Replace one project's preset with the cards currently in the panel.
 
@@ -496,19 +444,19 @@ def save_references(kind: Any, project: Any, entries: Any, expected_revision=_UN
                     if value:
                         entry.setdefault(field, value)
         _adopt_input_entries(kind, name, cleaned, include_other_projects=True)
+        # Workflows can reference uploads that are not in any saved preset.
         _write_preset(kind, name, cleaned)
-        pruned = prune_unreferenced_project_files(kind, name)
         revision = read_reference_project(kind, name)["revision"]
 
-    logger.info("[H3 Ref Libraries] Saved the %s preset for '%s' (%d entries, %d pruned)",
-                kind, name, len(cleaned), len(pruned))
+    logger.info("[H3 Ref Libraries] Saved the %s preset for '%s' (%d entries)",
+                kind, name, len(cleaned))
     return {
         "name": name,
         "kind": kind,
         "saved": len(cleaned),
         "revision": revision,
         "entries": cleaned,
-        "pruned": pruned,
+        "pruned": [],
         "cover_url": _reference_cover_url(kind, name, cleaned),
         "updated_at": _preset_updated_at(kind, name),
     }
@@ -560,15 +508,14 @@ def _adopt_input_entries(
     entries: List[Dict[str, Any]],
     *,
     include_other_projects: bool = False,
-) -> tuple:
+) -> int:
     """Point one preset's input cards at copies inside its project folder.
 
     Copies, never deletes originals from legacy ``h3-lvm-refs/``: older workflows stay intact
     while the project folder becomes self-contained. Handles byte mismatches safely with a
-    short content hash suffix instead of overwriting. Returns ``(changed_count, copies)``.
+    short content hash suffix instead of overwriting. Returns the number of changed cards.
     """
     changed = 0
-    copies: List[str] = []
     target_subfolder = INPUT_ROOTS[kind] + "/" + sanitize_project_name(project)
     for entry in entries:
         if entry.get("type") != "input":
@@ -591,55 +538,20 @@ def _adopt_input_entries(
                 continue
         entry["subfolder"] = target_subfolder
         entry["filename"] = final_filename
-        copies.append(target)
         changed += 1
-    return changed, copies
+    return changed
 
 
-def _clean_kind_root(kind: str, projects: List[tuple], copies: List[str]) -> int:
-    """Drop first-migration copies once every preset has moved into project folders.
-
-    Only a file that no preset references any more is removed, and only when a
-    byte-identical copy exists in a project folder. Files uploaded but not yet saved
-    into a preset are never adopted, so they are never removed either.
-    """
-    filenames = {os.path.basename(path) for path in copies}
-    referenced = {
-        str(entry.get("filename") or "")
-        for _, entries in projects
-        for entry in entries
-        if str(entry.get("subfolder") or "") == INPUT_ROOTS[kind]
-    }
-    removed = 0
-    for filename in sorted(filenames):
-        if filename in referenced:
-            continue
-        source = os.path.join(input_media_dir(kind), filename)
-        if not os.path.isfile(source):
-            continue
-        target = next((path for path in copies if os.path.basename(path) == filename), None)
-        try:
-            if target and filecmp.cmp(source, target, shallow=False):
-                os.remove(source)
-                removed += 1
-        except OSError as exc:
-            logger.warning("[H3 Ref Libraries] Could not remove the old copy %s: %s", source, exc)
-    return removed
-
-
-def migrate_input_media(prune_orphans: bool = True) -> Dict[str, Any]:
+def migrate_input_media() -> Dict[str, Any]:
     """Idempotent migration of legacy/scattered reference files into per-project input folders.
 
     Copies referenced files into ``<input>/amiaomiao-h3-refs/<kind>/<project>`` while preserving
     ``card_id`` / ``purpose`` / ``note`` annotations and leaving ``<input>/h3-lvm-refs`` untouched
-    as a user-managed backup. Unreferenced files inside managed project folders are pruned when safe.
+    as a user-managed backup. Keep the original paths usable by saved workflows.
     """
     report: Dict[str, Any] = {
         "projects": 0,
         "entries": 0,
-        "cleaned": 0,
-        "cleaned_kind_root": 0,
-        "pruned_orphans": 0,
         "broken_projects": [],
     }
     with _migration_lock:
@@ -647,35 +559,21 @@ def migrate_input_media(prune_orphans: bool = True) -> Dict[str, Any]:
             base = library_dir(kind)
             if not os.path.isdir(base):
                 continue
-            projects = []
-            broken = False
             for name in sorted(os.listdir(base)):
                 path = os.path.join(base, name, PRESET_NAME)
                 if not os.path.isfile(path):
                     continue
-                try:
-                    with open(path, "r", encoding="utf-8") as stream:
-                        raw = json.load(stream)
-                    if not isinstance(raw, dict) or not isinstance(raw.get(LIST_KEY), list):
-                        raise ValueError("Invalid preset payload")
-                    entries = parse_media_list(raw[LIST_KEY], KIND_LIMITS[kind], preserve_annotations=True)
-                except (OSError, ValueError):
-                    logger.warning("[H3 Ref Libraries] Unreadable or invalid %s preset for '%s': left unchanged", kind, name)
-                    broken = True
-                    report["broken_projects"].append(f"{kind}/{name}")
-                    continue
-                projects.append((name, entries))
-
-            copies = []
-            for name, _ in projects:
                 with _library_lock(kind, name):
-                    # Re-read under per-project lock so we never overwrite a concurrent API save.
-                    snap = read_reference_project(kind, name)
+                    try:
+                        snap = read_reference_project(kind, name)
+                    except ValueError:
+                        logger.warning("[H3 Ref Libraries] Unreadable or invalid %s preset for '%s': left unchanged", kind, name)
+                        report["broken_projects"].append(f"{kind}/{name}")
+                        continue
                     if snap["revision"] is None:
                         continue
                     live_entries = snap[LIST_KEY]
-                    changed, made = _adopt_input_entries(kind, name, live_entries, include_other_projects=True)
-                    copies.extend(made)
+                    changed = _adopt_input_entries(kind, name, live_entries, include_other_projects=True)
                     if not changed:
                         continue
                     _write_preset(kind, name, live_entries)
@@ -684,27 +582,6 @@ def migrate_input_media(prune_orphans: bool = True) -> Dict[str, Any]:
                     logger.info("[H3 Ref Libraries] Migrated %s preset of '%s' into %s (%d entries)",
                                 kind, name, INPUT_ROOTS[kind] + "/" + sanitize_project_name(name), changed)
 
-            if not broken:
-                # Re-collect current project lists after migration for accurate reference checks.
-                fresh_projects = []
-                for name, _ in projects:
-                    try:
-                        fresh_projects.append((name, read_reference_project(kind, name)[LIST_KEY]))
-                    except ValueError:
-                        broken = True
-                        break
-                if not broken:
-                    cleaned_flat = _clean_kind_root(kind, fresh_projects, copies)
-                    report["cleaned"] += cleaned_flat
-                    report["cleaned_kind_root"] += cleaned_flat
-                    if prune_orphans:
-                        for name, _ in fresh_projects:
-                            with _library_lock(kind, name):
-                                pruned = prune_unreferenced_project_files(kind, name)
-                                if pruned:
-                                    report["pruned_orphans"] += len(pruned)
-                                    logger.info("[H3 Ref Libraries] Pruned %d unreferenced file(s) from %s/%s: %s",
-                                                len(pruned), kind, name, ", ".join(pruned))
         try:
             _write_migration_state({
                 "last_run_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -1189,7 +1066,7 @@ def cleanup_legacy_refs(action: Any, confirm: Any = "") -> Dict[str, Any]:
         if str(confirm or "").strip() != "DELETE_LEGACY_REFS":
             raise ValueError("删除旧备份目录需要确认参数。")
         # Run a catch-up migration first so late-copied legacy presets get adopted before deletion.
-        migrate_input_media(prune_orphans=False)
+        migrate_input_media()
         status = get_legacy_refs_status()
         if status["unmigrated_references"] > 0:
             raise ReferenceProjectConflict(

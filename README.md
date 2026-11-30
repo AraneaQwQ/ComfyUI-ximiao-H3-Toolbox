@@ -35,6 +35,8 @@ python -m pip install -r ComfyUI-ximiao-H3-Toolbox/requirements.txt
 
 便携版用户请使用便携版自带的 Python。安装后重启 ComfyUI，并在浏览器按 Ctrl+F5 刷新。节点位于 `Amiaomiao H3` 菜单或相应工具箱分类中。
 
+云端部署时，请将 ComfyUI 的 input、output 目录配置为服务进程可写的持久卷。参考图片和音频写入 `input/amiaomiao-h3-refs/`；点击「保存库」或「保存改动」后，素材库索引写入 `output/amiaomiao-h3-segments/` 下的相应项目。上传后如需随工作流恢复卡片，也要保存工作流；将工作流保存在服务器上时，请同时持久化 ComfyUI 的 user 目录。
+
 使用 MP4 预览或长视频拼接时，请在运行 ComfyUI 的机器上安装 FFmpeg，并保证 `ffmpeg` 和 `ffprobe` 能从 `PATH` 找到。详见上面的 V3 视频工作流文档。
 
 打开普通工作流 JSON 时，Toolbox 会替换可识别的旧 ClipStream 和 Long Video Manager 节点，不扫描工作流目录，也不主动写回原文件。建议另存为新工作流；需要使用旧节点时，先在 ComfyUI 设置里关闭对应的升级开关。本功能不处理 API 格式的 JSON。
