@@ -546,6 +546,28 @@
 
 .ahr.ahv3 .ahv3-lib-actions-wrap { display: flex; flex-direction: column; gap: 5px; }
 .ahr.ahv3 .ahv3-lib-actions { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; }
+.ahr.ahv3 .ahv3-open-dir-btn {
+    width: 100%;
+    margin-top: -2px;
+    background-color: color-mix(in srgb, var(--v3-btn) 58%, transparent);
+    border-color: var(--v3-line);
+    color: var(--ahr-muted);
+}
+.ahr.ahv3 .ahv3-open-dir-btn .pi {
+    font-size: 12px;
+    color: var(--ahr-faint);
+    transition: color 120ms ease;
+}
+.ahr.ahv3 .ahv3-open-dir-btn:hover:not(:disabled) {
+    border-color: color-mix(in srgb, var(--ahr-accent) 46%, var(--v3-line-strong));
+    background-color: var(--v3-hover);
+    color: var(--ahr-text);
+}
+.ahr.ahv3 .ahv3-open-dir-btn:hover:not(:disabled) .pi { color: var(--ahr-accent); }
+.ahr.ahv3.ahv3-cutter .ahv3-open-dir-btn:hover:not(:disabled) {
+    border-color: color-mix(in srgb, var(--ahr-video) 52%, var(--v3-line-strong));
+}
+.ahr.ahv3.ahv3-cutter .ahv3-open-dir-btn:hover:not(:disabled) .pi { color: var(--ahr-video); }
 .ahr.ahv3 .ahv3-create-form {
     display: flex;
     flex-wrap: wrap;

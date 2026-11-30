@@ -181,6 +181,29 @@ def _persist_clip_entry(project_name: str, clip_id: str, entry: Dict[str, Any]) 
         except Exception as e:
             logger.warning("[Clip Bin API] Failed to persist probed duration for '%s': %s", clip_id, e)
 
+def _extract_clip_seed(entry: Dict[str, Any]):
+    """Resolve recorded seed(s) from explicit fields or legacy stage_recipe snapshots."""
+    seed = entry.get("seed")
+    if type(seed) is not int:
+        seed = None
+    raw_seeds = entry.get("seeds")
+    seeds = {k: v for k, v in raw_seeds.items() if isinstance(k, str) and type(v) is int} if isinstance(raw_seeds, dict) else {}
+    if seed is None and seeds:
+        seed = seeds.get("一采") if "一采" in seeds else seeds.get("二采") if "二采" in seeds else next(iter(seeds.values()))
+    if seed is None:
+        recipe = entry.get("stage_recipe")
+        inputs_map = recipe.get("inputs") if isinstance(recipe, dict) else None
+        if isinstance(inputs_map, dict):
+            for key in ("seed", "noise_seed"):
+                for fields in inputs_map.values():
+                    if isinstance(fields, dict) and type(fields.get(key)) is int:
+                        seed = fields[key]
+                        break
+                if seed is not None:
+                    break
+    return seed, (seeds or None)
+
+
 @project_locked
 def get_project_clips_api(project_name: str, variant_policy: str = "",
                         want_probe: bool = False, asset_kind: str = "",
@@ -265,6 +288,11 @@ def get_project_clips_api(project_name: str, variant_policy: str = "",
             _persist_clip_entry(p_name, clip_id, c)
 
         enriched = {k: v for k, v in c.items() if k not in ("stage_recipe", "stage_context")}
+        seed_val, seeds_map = _extract_clip_seed(c)
+        if seed_val is not None:
+            enriched["seed"] = seed_val
+        if seeds_map:
+            enriched["seeds"] = seeds_map
         if asset_kind.startswith("stage_"):
             enriched["clip_stage"] = stage_card_category(clip_dir, c)
             enriched["stage_ready"] = bool(c.get("stage_recipe") and c.get("stage_revision"))

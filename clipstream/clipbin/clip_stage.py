@@ -87,6 +87,55 @@ def _samplers(graph, nodes):
     return {nid for nid in nodes if graph[nid]["class_type"] == SAMPLER}
 
 
+def _resolve_int_input(graph, value, depth=0):
+    """Resolve an integer seed literal directly or by following upstream seed/primitive links."""
+    if type(value) is int:
+        return value
+    if not _is_link(value) or depth >= 8:
+        return None
+    node = graph.get(value[0])
+    if not isinstance(node, dict):
+        return None
+    inputs = node.get("inputs") or {}
+    for key in ("seed", "noise_seed", "value", "int", "number", "a"):
+        if key in inputs:
+            found = _resolve_int_input(graph, inputs[key], depth + 1)
+            if found is not None:
+                return found
+    return None
+
+
+def _extract_branch_seed(graph, nodes, sampler_ids=None):
+    """Extract the effective integer seed feeding a sampling branch."""
+    for sid in sorted(sampler_ids or ()):
+        node = graph.get(sid)
+        if not isinstance(node, dict):
+            continue
+        inputs = node.get("inputs") or {}
+        for key in ("noise", "noise_seed", "seed"):
+            if key in inputs:
+                found = _resolve_int_input(graph, inputs[key])
+                if found is not None:
+                    return found
+    ordered = sorted(nodes)
+    for target_type, key in (("Seed (rgthree)", "seed"), ("RandomNoise", "noise_seed")):
+        for nid in ordered:
+            node = graph.get(nid)
+            if isinstance(node, dict) and node.get("class_type") == target_type:
+                found = _resolve_int_input(graph, (node.get("inputs") or {}).get(key))
+                if found is not None:
+                    return found
+    for nid in ordered:
+        node = graph.get(nid)
+        if not isinstance(node, dict):
+            continue
+        inputs = node.get("inputs") or {}
+        for key in ("seed", "noise_seed"):
+            if key in inputs and type(inputs[key]) is int:
+                return inputs[key]
+    return None
+
+
 def _slice(graph, reached):
     return {nid: node for nid, node in graph.items() if nid in reached}
 
@@ -283,6 +332,8 @@ def plan_submission(graph):
     project = str(pin.get("project_name") or "Default_Project").strip()
     stage = "single" if flow == FLOW_SINGLE else "second" if refine_id else "first" if pin.get("draft_only") else "full"
     plan = {"stage": stage}
+    seed_1 = _extract_branch_seed(graph, first_path, first_samplers) if stage in ("first", "full", "single") else None
+    seed_2 = None
 
     if stage in ("full", "second"):
         second = _wired(sin, "latent_2")
@@ -319,6 +370,7 @@ def plan_submission(graph):
         if stage == "second":
             card = get_stage_card(project, refine_id, revision)
             _restore(replay, card["stage_recipe"])
+            seed_2 = _extract_branch_seed(replay, set(replay.keys()), second_samplers)
             parent = stage_parent(project, card)
             if parent:
                 requested = _second_size(replay, prep[0])
@@ -328,10 +380,22 @@ def plan_submission(graph):
             graph = replay
         else:
             plan["recipe"] = _recipe(replay)
+            seed_2 = _extract_branch_seed(replay, set(replay.keys()), second_samplers)
             if normalize_mode(pin.get("mode")) == MODE_CONTINUE:
                 requested = _second_size(graph, prep[0])
                 check_second_size(continued_card(project, pin.get("clip_selection", LATEST)), requested)
                 plan["second_size"] = requested
+
+    seeds = {}
+    if seed_1 is not None:
+        seeds["一采"] = seed_1
+    if seed_2 is not None:
+        seeds["二采"] = seed_2
+    primary_seed = seed_1 if seed_1 is not None else seed_2
+    if primary_seed is not None:
+        plan["seed"] = primary_seed
+    if seeds:
+        plan["seeds"] = seeds
 
     if stage in ("first", "single"):
         first_video = _wired(sin, "draft_video")

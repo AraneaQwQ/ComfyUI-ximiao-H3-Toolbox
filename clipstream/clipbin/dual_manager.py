@@ -323,6 +323,10 @@ def save_stage_asset(project_name, *, plan, context, workflow_mode, **kwargs):
             raise ValueError(f"{required}视频或 latent 未完整保存，项目卡片没有变更。")
         card = {**asdict(meta), "workflow_mode": workflow_mode, "stage_revision": uuid4().hex,
                 "stage_recipe": plan.get("recipe"), "stage_context": context}
+        if plan.get("seed") is not None:
+            card["seed"] = plan["seed"]
+        if isinstance(plan.get("seeds"), dict) and plan["seeds"]:
+            card["seeds"] = dict(plan["seeds"])
         final = os.path.join(project_dir, meta.clip_id)
         rerun = bool(old and old["variants"].get("二采", {}).get("has_latent"))
         if old:
@@ -339,6 +343,15 @@ def save_stage_asset(project_name, *, plan, context, workflow_mode, **kwargs):
             card = {k: v for k, v in old.items() if k not in ("locked", "stage_revision")}
             card["stage_revision"] = uuid4().hex
             card["variants"] = {**card["variants"], "二采": asdict(meta.variants["二采"])}
+            merged_seeds = {}
+            if isinstance(old.get("seeds"), dict):
+                merged_seeds.update(old["seeds"])
+            if isinstance(plan.get("seeds"), dict):
+                merged_seeds.update(plan["seeds"])
+            if merged_seeds:
+                card["seeds"] = merged_seeds
+            if card.get("seed") is None and plan.get("seed") is not None:
+                card["seed"] = plan["seed"]
             # Top-level media fields may have been cached by an earlier index rebuild.
             for key in ("video_file", "has_video", "associated_video_path"):
                 card.pop(key, None)

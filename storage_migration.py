@@ -153,6 +153,17 @@ def _startup_worker():
                     "%d errors. Refresh library menus to see imported projects.",
                     time.monotonic() - started, len(report["copied"]),
                     len(report["conflicts"]), len(report["errors"]))
+        try:
+            from .long_video.comfyui.ref_presets import migrate_input_media
+            ref_report = migrate_input_media(prune_orphans=True)
+            if ref_report["entries"] or ref_report["pruned_orphans"]:
+                logger.info(
+                    "[H3 Toolbox] Reference media migration: %d project(s), %d card(s) adopted, "
+                    "%d orphan(s) pruned",
+                    ref_report["projects"], ref_report["entries"], ref_report["pruned_orphans"],
+                )
+        except Exception:
+            logger.warning("[H3 Toolbox] Reference media migration skipped; Toolbox will still load", exc_info=True)
     except Exception:
         logger.exception("[H3 Toolbox] Legacy import skipped; Toolbox will still load")
 

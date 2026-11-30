@@ -63,13 +63,17 @@ from .ref_presets import (
     KIND_ROOTS,
     PRESET_NAME,
     ReferenceProjectConflict,
+    cleanup_legacy_refs,
     create_reference_project,
     delete_reference_project,
+    delete_unreferenced_media,
+    get_legacy_refs_status,
     input_project_dir,
     list_reference_projects,
     load_references,
     read_reference_project,
     ref_project_dir,
+    remove_reference_card,
     rename_reference_project,
     save_references,
 )
@@ -438,6 +442,107 @@ def register_h3lvm_routes() -> None:
         except OSError:
             logger.exception("Failed to save reference preset")
             return web.json_response({"error": "保存失败：没有写入权限或文件正被占用，请稍后重试。"}, status=409)
+        return web.json_response(result, headers={"Cache-Control": "no-store"})
+
+    @routes.post("/amiaomiao_h3/lvm/ref_presets/remove_card")
+    async def handle_remove_ref_card(request):
+        blocked = _csrf_block(request)
+        if blocked is not None:
+            return blocked
+        if request.content_type != "application/json":
+            return web.json_response({"error": "Expected JSON"}, status=415)
+        try:
+            body = await request.json()
+            if not isinstance(body, dict):
+                raise ValueError("Expected an object")
+            options = {}
+            if "expected_revision" in body:
+                options["expected_revision"] = body["expected_revision"]
+            if "delete_file" in body:
+                options["delete_file"] = bool(body["delete_file"])
+            if "keep_entries" in body:
+                options["keep_entries"] = body["keep_entries"]
+            result = await asyncio.to_thread(
+                remove_reference_card,
+                body.get("kind"),
+                body.get("project"),
+                body.get("entry"),
+                **options,
+            )
+        except ReferenceProjectConflict as exc:
+            return web.json_response({"error": str(exc)}, status=409)
+        except ValueError as exc:
+            return web.json_response({"error": str(exc)}, status=400)
+        except (TypeError, KeyError):
+            return web.json_response({"error": "Invalid card removal payload"}, status=400)
+        except OSError:
+            logger.exception("Failed to remove reference card")
+            return web.json_response({"error": "移除失败：文件可能正被占用或没有权限。"}, status=409)
+        return web.json_response(result, headers={"Cache-Control": "no-store"})
+
+    @routes.post("/amiaomiao_h3/lvm/ref_media/delete")
+    async def handle_delete_unreferenced_media(request):
+        blocked = _csrf_block(request)
+        if blocked is not None:
+            return blocked
+        if request.content_type != "application/json":
+            return web.json_response({"error": "Expected JSON"}, status=415)
+        try:
+            body = await request.json()
+            if not isinstance(body, dict):
+                raise ValueError("Expected an object")
+            result = await asyncio.to_thread(
+                delete_unreferenced_media,
+                body.get("kind"),
+                body.get("project"),
+                body.get("entry"),
+                keep_entries=body.get("keep_entries"),
+            )
+        except ValueError as exc:
+            return web.json_response({"error": str(exc)}, status=400)
+        except (TypeError, KeyError):
+            return web.json_response({"error": "Invalid media delete payload"}, status=400)
+        except OSError:
+            logger.exception("Failed to delete unreferenced reference media")
+            return web.json_response({"error": "删除本地文件失败：可能正被占用或没有权限。"}, status=409)
+        return web.json_response(result, headers={"Cache-Control": "no-store"})
+
+    @routes.get("/amiaomiao_h3/lvm/legacy_refs/status")
+    async def handle_legacy_refs_status(request):
+        try:
+            data = await asyncio.to_thread(get_legacy_refs_status)
+        except OSError:
+            logger.exception("Failed to inspect legacy refs status")
+            return web.json_response({"error": "检查旧版参考目录失败。"}, status=500)
+        return web.json_response(data, headers={"Cache-Control": "no-store"})
+
+    @routes.post("/amiaomiao_h3/lvm/legacy_refs/cleanup")
+    async def handle_legacy_refs_cleanup(request):
+        blocked = _csrf_block(request)
+        if blocked is not None:
+            return blocked
+        if request.content_type != "application/json":
+            return web.json_response({"error": "Expected JSON"}, status=415)
+        try:
+            body = await request.json()
+            if not isinstance(body, dict):
+                raise ValueError("Expected an object")
+            result = await asyncio.to_thread(
+                cleanup_legacy_refs,
+                body.get("action"),
+                body.get("confirm", ""),
+            )
+        except ReferenceProjectConflict as exc:
+            return web.json_response({"error": str(exc)}, status=409)
+        except FileNotFoundError as exc:
+            return web.json_response({"error": str(exc)}, status=404)
+        except ValueError as exc:
+            return web.json_response({"error": str(exc)}, status=400)
+        except RuntimeError as exc:
+            return web.json_response({"error": str(exc)}, status=501)
+        except OSError:
+            logger.exception("Failed legacy refs cleanup action")
+            return web.json_response({"error": "清理旧目录失败：文件可能正被占用或没有写入权限。"}, status=409)
         return web.json_response(result, headers={"Cache-Control": "no-store"})
 
     @routes.get("/amiaomiao_h3/lvm/image_thumbnail")

@@ -73,6 +73,76 @@ function thumbPlaceholder() {
     box.append(icon("video"));
     return box;
 }
+async function copyTextToClipboard(text) {
+    if (navigator.clipboard?.writeText) {
+        try {
+            await navigator.clipboard.writeText(text);
+            return true;
+        } catch {
+            // Fall back to execCommand inside non-secure / embedded contexts.
+        }
+    }
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.cssText = "position:fixed;left:-9999px;top:-9999px;opacity:0;";
+    document.body.append(ta);
+    ta.select();
+    let ok = false;
+    try {
+        ok = document.execCommand("copy");
+    } catch {
+        ok = false;
+    }
+    ta.remove();
+    return ok;
+}
+function formatSeedVal(value) {
+    if (typeof value === "number" && Number.isFinite(value)) return String(Math.trunc(value));
+    if (typeof value === "string" && /^-?\d+$/.test(value.trim())) return value.trim();
+    return "";
+}
+function seedInfoOf(clip) {
+    const seeds = clip?.seeds && typeof clip.seeds === "object" ? clip.seeds : null;
+    const s1 = formatSeedVal(seeds?.[PASS_ONE]);
+    const s2 = formatSeedVal(seeds?.[PASS_TWO]);
+    if (s1 && s2 && s1 !== s2) {
+        return { display: `一采 ${s1} · 二采 ${s2}`, copyText: s1 };
+    }
+    const primary = formatSeedVal(clip?.seed) || s1 || s2;
+    if (primary) {
+        return { display: primary, copyText: primary };
+    }
+    return { display: "", copyText: "" };
+}
+function makeCopyButton(label, getText, timers) {
+    const btn = el("button", "ahc-copy-btn");
+    btn.type = "button";
+    const ico = icon("copy");
+    const txt = el("span", "", label);
+    btn.append(ico, txt);
+    btn.title = label;
+    btn.setAttribute("aria-label", label);
+    btn.disabled = !getText();
+    let resetTimer = null;
+    btn.addEventListener("click", async () => {
+        const value = getText();
+        if (!value) return;
+        const ok = await copyTextToClipboard(value);
+        if (!ok) return;
+        clearTimeout(resetTimer);
+        btn.classList.add("is-copied");
+        ico.className = "pi pi-check";
+        txt.textContent = "已复制";
+        resetTimer = setTimeout(() => {
+            btn.classList.remove("is-copied");
+            ico.className = "pi pi-copy";
+            txt.textContent = label;
+        }, 1600);
+        timers.add(resetTimer);
+    });
+    return btn;
+}
 function eyebrow(label, { right = null, video = false } = {}) {
     const row = el("div", "ahc-eyebrow");
     const left = el("span", "ahc-eyebrow-title");
@@ -458,7 +528,29 @@ export class ClipPickerPanel {
         actionsWrap.append(actions);
         block.append(actionsWrap);
 
+        const openDir = textButton("打开项目本地目录", "folder-open", () => this.openProjectFolder(openDir), "is-full ahc-open-dir-btn");
+        openDir.title = `在系统资源管理器中打开「${this.project}」的本地目录`;
+        block.append(openDir);
+
         return block;
+    }
+
+    async openProjectFolder(btn) {
+        const project = this.project;
+        if (!project || btn?.disabled) return;
+        if (btn) btn.disabled = true;
+        try {
+            await this.fetchJson("/amiaomiao_h3/clip_bin/project/open", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ project }),
+            });
+            this.toast(`已打开「${project}」本地目录`);
+        } catch (error) {
+            this.toast(`打开目录失败：${error.message}`, true);
+        } finally {
+            if (btn) btn.disabled = false;
+        }
     }
 
     // Inline create inside the left rail action bar: Enter submits, Esc cancels.
@@ -1358,6 +1450,7 @@ export class ClipPickerPanel {
             stage.append(still);
         }
         const info = el("aside", "ahc-info");
+        const copyTimers = new Set();
         const facts = el("dl", "ahl-facts");
         const fact = (label, value) => {
             const row = el("div", "ahl-fact");
@@ -1374,10 +1467,25 @@ export class ClipPickerPanel {
         fact("接自", parentLabel(clip, this.cards) || "全新段落");
         fact("生成时间", fullTime(clip.created_at) || "—");
         fact("片段 ID", clip.clip_id);
+
+        const seedInfo = seedInfoOf(clip);
+        const seedRow = el("div", "ahl-fact is-wide");
+        const seedHead = el("dt", "ahc-fact-head");
+        seedHead.append(el("span", "", "视频种子"));
+        if (seedInfo.copyText) {
+            seedHead.append(makeCopyButton("复制", () => seedInfo.copyText, copyTimers));
+        }
+        const seedVal = el("dd", `ahc-seed-val${seedInfo.display ? "" : " is-empty"}`, seedInfo.display || "未记录");
+        seedRow.append(seedHead, seedVal);
+        facts.append(seedRow);
+
         info.append(facts);
         const promptBox = el("section", "ahl-contents ahc-prompt");
         const promptHead = el("div", "ahl-section-head");
-        promptHead.append(el("span", "", "提示词"));
+        promptHead.append(
+            el("span", "", "提示词"),
+            makeCopyButton("复制提示词", () => clip.prompt || "", copyTimers),
+        );
         promptBox.append(promptHead, el("pre", clip.prompt ? "" : "is-empty", clip.prompt || "保存时没有接提示词"));
         info.append(promptBox);
         const actions = el("div", "ahl-actions");
@@ -1397,6 +1505,8 @@ export class ClipPickerPanel {
         overlay.append(dialog);
         const onKey = event => { if (event.key === "Escape") { event.stopPropagation(); done(); } };
         const done = () => {
+            for (const t of copyTimers) clearTimeout(t);
+            copyTimers.clear();
             player.pause(); player.removeAttribute("src"); player.load();
             document.removeEventListener("keydown", onKey, true);
             overlay.remove();

@@ -13,6 +13,17 @@ import { addPanel } from "./dom_panel.js";
 import { imageMetadataPath, imageThumbnailUrl } from "./image_preview.js";
 import { openLibraryBrowser } from "../refs/library_browser.js";
 import {
+    attachLegacyImageFallback,
+    buildCardDeleteConfirm,
+    buildLegacyRefsBanner,
+    entryMatchesRecord,
+    entryStorageKey,
+    legacyFallbackViewUrl,
+    postDeleteUnreferencedMedia,
+    postRemoveCard,
+    syncSavedEntryPaths,
+} from "../refs/ref_storage_sync.js";
+import {
     MAX_REF_AUDIOS, MAX_REF_IMAGES, addEntries, applyPreset, audioInfoLine,
     isSkipped, mediaKey, mediaKind, parseMedia, pickPresetEntries, removeEntry,
     replaceEntry, resolveTrim, restoreAll, serializeMedia, sizeLine, slotName,
@@ -21,8 +32,8 @@ import {
 
 try {
     const sheets = [
-        ["amiaomiao-h3-refs-style", "../refs/refs.css?v=20261127y"],
-        ["amiaomiao-h3-ui-theme-style", "../refs/ui_theme.css?v=20261127w"],
+        ["amiaomiao-h3-refs-style", "../refs/refs.css?v=20261130b"],
+        ["amiaomiao-h3-ui-theme-style", "../refs/ui_theme.css?v=20261130b"],
         ["amiaomiao-amiao-h3ref-styles", "./ref_loader.css?v=20261127y"],
     ];
     for (const [styleId, path] of sheets) {
@@ -315,6 +326,9 @@ class RefLoaderPanel {
         this.previewEscape = null;
         this.fileHoverTarget = null;
         this.pendingRender = false;
+        this.sessionUploads = new Set();
+        this.confirmDeleteKey = null;
+        this.legacyBannerState = { confirmingLegacyDelete: false };
 
         this.root = el("div", "ahr ahr-hub h3rl-loader");
         this.root.tabIndex = -1;
@@ -581,6 +595,7 @@ class RefLoaderPanel {
         this.entries = this.readEntries();
         this.planCache.clear();
         this.projectChoice = null;
+        this.confirmDeleteKey = null;
         this.render();
         void this.refreshPreset(this.activeProject);
     }
@@ -676,6 +691,13 @@ class RefLoaderPanel {
         this.body.inert = !!this.projectOperation;
         this.body.setAttribute("aria-busy", String(!!this.projectOperation));
         if (this.projectChoice) this.body.append(this.renderProjectChoice());
+        const legacyBanner = buildLegacyRefsBanner({
+            fetchJson: (path, options) => this.fetchJson(path, options),
+            toast: (msg, err) => this.toast(msg, err),
+            onChanged: () => { if (!this.disposed) this.render(); },
+            state: this.legacyBannerState,
+        });
+        if (legacyBanner) this.body.append(legacyBanner);
         this.body.append(...this.renderZones());
         main.append(this.body);
 
@@ -1042,7 +1064,7 @@ class RefLoaderPanel {
 
         const preview = () => {
             if (Date.now() < this.suppressPreviewUntil) return;
-            this.openPreview(this.viewUrl(entry), entry.label || entry.filename);
+            this.openPreview(this.viewUrl(entry), entry.label || entry.filename, legacyFallbackViewUrl(p => this.url(p), entry));
         };
 
         // Band 1: Top Nameplate Bar
@@ -1074,11 +1096,9 @@ class RefLoaderPanel {
         image.loading = "lazy";
         image.draggable = false;
         image.src = imageThumbnailUrl(api, entry);
-        image.addEventListener("error", () => {
-            if (!image.dataset.fallback) {
-                image.dataset.fallback = "1";
-                image.src = this.viewUrl(entry);
-            }
+        attachLegacyImageFallback(image, {
+            primaryFallbackUrl: this.viewUrl(entry),
+            legacyFallbackUrl: legacyFallbackViewUrl(p => this.url(p), entry),
         });
         media.append(image);
         media.addEventListener("click", preview);
@@ -1110,14 +1130,17 @@ class RefLoaderPanel {
 
         const delBtn = el("button", "hub-tbtn is-del", "×");
         delBtn.type = "button";
-        delBtn.title = "移除卡片（原文件不会被删除）";
+        delBtn.title = "移除卡片（未入库直接清理本地文件，已入库可选择同步删除）";
         delBtn.setAttribute("aria-label", "移除卡片");
-        delBtn.addEventListener("click", event => { event.stopPropagation(); this.dropCard(deckIndex); });
+        delBtn.addEventListener("click", event => { event.stopPropagation(); void this.dropCard(deckIndex); });
 
         acts.append(replaceBtn, toggleBtn, delBtn);
         foot.append(portPill, acts);
         body.append(dim, foot);
         node.append(head, media, body);
+        if (this.confirmDeleteKey === key) {
+            node.append(this.buildEntryDeleteConfirm(entry, deckIndex, true));
+        }
         return node;
     }
 
@@ -1133,7 +1156,7 @@ class RefLoaderPanel {
 
         const preview = () => {
             if (Date.now() < this.suppressPreviewUntil) return;
-            this.openPreview(this.viewUrl(entry), entry.label || entry.filename);
+            this.openPreview(this.viewUrl(entry), entry.label || entry.filename, legacyFallbackViewUrl(p => this.url(p), entry));
         };
 
         const grip = el("div", "hub-row-grip", "⋮⋮");
@@ -1147,11 +1170,9 @@ class RefLoaderPanel {
         image.loading = "lazy";
         image.draggable = false;
         image.src = imageThumbnailUrl(api, entry);
-        image.addEventListener("error", () => {
-            if (!image.dataset.fallback) {
-                image.dataset.fallback = "1";
-                image.src = this.viewUrl(entry);
-            }
+        attachLegacyImageFallback(image, {
+            primaryFallbackUrl: this.viewUrl(entry),
+            legacyFallbackUrl: legacyFallbackViewUrl(p => this.url(p), entry),
         });
         thumb.append(image, el("span", `hub-row-badge${parked ? " is-off" : ""}`, shortTag));
         thumb.addEventListener("click", preview);
@@ -1195,12 +1216,15 @@ class RefLoaderPanel {
 
         const delBtn = el("button", "ahr-icon-btn hub-icon-btn is-danger hub-row-del", "×");
         delBtn.type = "button";
-        delBtn.title = "移除卡片（原文件不会被删除）";
+        delBtn.title = "移除卡片（未入库直接清理本地文件，已入库可选择同步删除）";
         delBtn.setAttribute("aria-label", "移除卡片");
-        delBtn.addEventListener("click", event => { event.stopPropagation(); this.dropCard(deckIndex); });
+        delBtn.addEventListener("click", event => { event.stopPropagation(); void this.dropCard(deckIndex); });
 
         acts.append(replaceBtn, toggleBtn, delBtn);
         node.append(grip, thumb, fields, acts);
+        if (this.confirmDeleteKey === key) {
+            node.append(this.buildEntryDeleteConfirm(entry, deckIndex, false));
+        }
         this.bindPointerDrag(grip, node, entry, deckIndex, parked, "vertical");
         this.bindPointerDrag(thumb, node, entry, deckIndex, parked, "vertical");
         return node;
@@ -1564,9 +1588,9 @@ class RefLoaderPanel {
 
         const delBtn = el("button", "ahr-icon-btn hub-icon-btn is-danger hub-row-del", "×");
         delBtn.type = "button";
-        delBtn.title = "移除卡片（原文件不会被删除）";
+        delBtn.title = "移除卡片（未入库直接清理本地文件，已入库可选择同步删除）";
         delBtn.setAttribute("aria-label", "移除卡片");
-        delBtn.addEventListener("click", event => { event.stopPropagation(); this.dropCard(deckIndex); });
+        delBtn.addEventListener("click", event => { event.stopPropagation(); void this.dropCard(deckIndex); });
 
         acts.append(replaceBtn, toggleBtn, delBtn);
         r1.append(grip, play, badge, name, acts);
@@ -1606,6 +1630,9 @@ class RefLoaderPanel {
         r3.append(metaEl);
 
         node.append(r1, r2, r3);
+        if (this.confirmDeleteKey === mediaKey(entry)) {
+            node.append(this.buildEntryDeleteConfirm(entry, deckIndex, false));
+        }
         this.bindPointerDrag(grip, node, entry, deckIndex, parked, "vertical");
         return node;
     }
@@ -1699,9 +1726,9 @@ class RefLoaderPanel {
 
         const delBtn = el("button", "ahr-icon-btn hub-icon-btn is-danger hub-row-del", "×");
         delBtn.type = "button";
-        delBtn.title = "移除卡片";
+        delBtn.title = "移除卡片（未入库直接清理本地文件，已入库可选择同步删除）";
         delBtn.setAttribute("aria-label", "移除卡片");
-        delBtn.addEventListener("click", event => { event.stopPropagation(); this.dropCard(deckIndex); });
+        delBtn.addEventListener("click", event => { event.stopPropagation(); void this.dropCard(deckIndex); });
 
         acts.append(replaceBtn, toggleBtn, delBtn);
         strip.append(grip, play, idCol, waveWrap, acts);
@@ -1735,6 +1762,9 @@ class RefLoaderPanel {
         }
 
         this.bindWaveScrubTrim(waveWrap, wave, deckIndex, syncUi);
+        if (this.confirmDeleteKey === key) {
+            node.append(this.buildEntryDeleteConfirm(entry, deckIndex, false));
+        }
         this.bindPointerDrag(grip, node, entry, deckIndex, parked, "vertical");
         return node;
     }
@@ -1743,7 +1773,11 @@ class RefLoaderPanel {
         const key = mediaKey(entry);
         if (!peakCache.has(key)) {
             peakCache.set(key, (async () => {
-                const response = await fetch(this.viewUrl(entry));
+                let response = await fetch(this.viewUrl(entry));
+                if (!response.ok) {
+                    const altUrl = legacyFallbackViewUrl(p => this.url(p), entry);
+                    if (altUrl) response = await fetch(altUrl);
+                }
                 const buffer = await response.arrayBuffer();
                 const Ctor = window.AudioContext || window.webkitAudioContext;
                 if (!Ctor) throw new Error("AudioContext unavailable");
@@ -1931,7 +1965,15 @@ class RefLoaderPanel {
         }, { once: true });
         audio.addEventListener("pause", () => finish());
         audio.addEventListener("ended", () => finish());
-        audio.addEventListener("error", () => finish(true));
+        const altAudioUrl = legacyFallbackViewUrl(p => this.url(p), entry);
+        audio.addEventListener("error", () => {
+            if (altAudioUrl && !audio.dataset.fallback) {
+                audio.dataset.fallback = "1";
+                audio.src = altAudioUrl;
+                return;
+            }
+            finish(true);
+        });
         audio.src = this.viewUrl(entry);
     }
 
@@ -2145,12 +2187,97 @@ class RefLoaderPanel {
         else this.toast(`已启用全部${this.spec.noun}（${result.changed} 个）`);
     }
 
-    dropCard(deckIndex) {
+    isEntrySavedInBoundProject(entry) {
+        if (this.presetRevision === null || this.presetRevision === undefined) return false;
+        if (this.sessionUploads.has(entryStorageKey(entry))) return false;
+        const refs = this.preset?.references;
+        if (!Array.isArray(refs)) return false;
+        return refs.some(rec => entryMatchesRecord(entry, rec));
+    }
+
+    buildEntryDeleteConfirm(entry, deckIndex, compact) {
+        const project = this.activeProject;
+        return buildCardDeleteConfirm({
+            compact,
+            project,
+            onDeleteBoth: async () => {
+                const cur = this.entries[deckIndex];
+                if (!cur) return;
+                const { bound, dirty } = this.presetDirtyState();
+                const remaining = removeEntry(this.entries, deckIndex);
+                try {
+                    const res = await postRemoveCard({
+                        fetchJson: (p, o) => this.fetchJson(p, o),
+                        kind: this.spec.kind,
+                        project,
+                        entry: cur,
+                        expectedRevision: bound ? this.presetRevision : undefined,
+                        deleteFile: true,
+                        keepEntries: JSON.parse(serializeMedia(remaining)),
+                    });
+                    if (this.disposed) return;
+                    if (this.previewAudioKey === mediaKey(cur)) this.stopAudio();
+                    this.entries = remaining;
+                    this.confirmDeleteKey = null;
+                    if (this.preset?.references) {
+                        const idx = this.preset.references.findIndex(r => entryMatchesRecord(cur, r));
+                        if (idx >= 0) this.preset.references.splice(idx, 1);
+                    }
+                    if (res.revision !== undefined) this.presetRevision = res.revision;
+                    if (!dirty && bound) {
+                        this.preset = { project_name: project, references: JSON.parse(serializeMedia(this.entries)) };
+                    }
+                    this.commit(true);
+                    this.toast(res.file_deleted
+                        ? "已从项目库删除并清理本地文件"
+                        : "已从项目库移除卡片（其他项目仍在引用该文件，已保留）");
+                } catch (err) {
+                    if (!this.disposed) this.toast(err.message, true);
+                }
+            },
+            onRemoveOnly: () => {
+                const cur = this.entries[deckIndex];
+                if (cur && this.previewAudioKey === mediaKey(cur)) this.stopAudio();
+                this.entries = removeEntry(this.entries, deckIndex);
+                this.confirmDeleteKey = null;
+                this.commit(true);
+                this.toast("已从当前面板移出（点击「保存改动」后将清理未引用文件）");
+            },
+            onCancel: () => {
+                this.confirmDeleteKey = null;
+                this.render();
+            },
+        });
+    }
+
+    async dropCard(deckIndex) {
         const target = this.entries[deckIndex];
         if (!target) return;
         if (this.previewAudioKey === mediaKey(target)) this.stopAudio();
-        this.entries = removeEntry(this.entries, deckIndex);
+        if (this.isEntrySavedInBoundProject(target)) {
+            this.confirmDeleteKey = mediaKey(target);
+            this.render();
+            return;
+        }
+        const remaining = removeEntry(this.entries, deckIndex);
+        this.entries = remaining;
+        this.confirmDeleteKey = null;
         this.commit(true);
+        if ((target.type || "input") !== "input") return;
+        try {
+            const res = await postDeleteUnreferencedMedia({
+                fetchJson: (p, o) => this.fetchJson(p, o),
+                kind: this.spec.kind,
+                project: this.activeProject,
+                entry: target,
+                keepEntries: JSON.parse(serializeMedia(remaining)),
+            });
+            if (this.disposed) return;
+            if (res?.deleted) this.toast("已移除卡片并清理本地文件");
+            else if (res?.reason === "referenced") this.toast("已移除卡片（其他项目或卡片仍在使用该文件，已保留）");
+        } catch (err) {
+            if (!this.disposed) this.toast(`移除卡片成功，本地清理失败：${err.message}`, true);
+        }
     }
 
     setCardLabel(deckIndex, value, inputEl) {
@@ -2203,6 +2330,15 @@ class RefLoaderPanel {
             if (isSkipped(old)) merged.skip = true;
             this.entries = replaceEntry(this.entries, deckIndex, merged);
             this.commit(true);
+            if (old && this.sessionUploads.has(entryStorageKey(old))) {
+                void postDeleteUnreferencedMedia({
+                    fetchJson: (p, o) => this.fetchJson(p, o),
+                    kind: this.spec.kind,
+                    project: this.activeProject,
+                    entry: old,
+                    keepEntries: JSON.parse(serializeMedia(this.entries)),
+                }).catch(() => {});
+            }
             this.toast(`已替换为「${uploaded.filename}」`);
         } catch (error) {
             this.toast(error.message || "替换失败", true);
@@ -2220,11 +2356,13 @@ class RefLoaderPanel {
         if (!res.ok) throw new Error(`上传失败：${res.status} ${res.statusText}`);
         const data = await res.json().catch(() => ({}));
         if (!data.name) throw new Error("上传失败：服务器未返回文件名");
-        return {
+        const uploaded = {
             filename: data.name,
             subfolder: typeof data.subfolder === "string" && data.subfolder ? data.subfolder : subfolder,
             type: data.type || "input",
         };
+        this.sessionUploads.add(entryStorageKey(uploaded));
+        return uploaded;
     }
 
     async addFiles(fileList) {
@@ -2491,6 +2629,14 @@ class RefLoaderPanel {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ kind: this.spec.kind, project, entries: serializeMedia(this.entries) }),
         });
+        if (Array.isArray(saved.entries)) {
+            if (syncSavedEntryPaths(this.entries, saved.entries)) {
+                this.commit(false);
+            }
+            for (const entry of saved.entries) {
+                this.sessionUploads.delete(entryStorageKey(entry));
+            }
+        }
         return saved;
     }
 
@@ -2599,12 +2745,15 @@ class RefLoaderPanel {
             if (!current()) return;
             this.preset = { project_name: saved.name || project, references: JSON.parse(serializeMedia(this.entries)) };
             this.presetRevision = saved.revision ?? null;
-            return `已保存到${this.spec.noun}项目「${project}」（${this.entries.length} 张）`;
+            const prunedCount = Array.isArray(saved.pruned) ? saved.pruned.length : 0;
+            return prunedCount
+                ? `已保存到${this.spec.noun}项目「${project}」（${this.entries.length} 张，已清理 ${prunedCount} 个未引用文件）`
+                : `已保存到${this.spec.noun}项目「${project}」（${this.entries.length} 张）`;
         });
     }
 
     // ---------- Lightbox Preview ----------
-    openPreview(src, title) {
+    openPreview(src, title, fallbackSrc = "") {
         this.closePreview();
         const overlay = el("div", "ahr-preview");
         const frame = el("div", "ahr-preview-frame");
@@ -2612,6 +2761,14 @@ class RefLoaderPanel {
         head.append(el("span", "", title || ""), iconButton("times", "关闭", () => this.closePreview()));
         const img = el("img");
         img.src = src;
+        if (fallbackSrc) {
+            img.addEventListener("error", () => {
+                if (!img.dataset.fallback) {
+                    img.dataset.fallback = "1";
+                    img.src = fallbackSrc;
+                }
+            });
+        }
         frame.append(head, img);
         overlay.append(frame);
         overlay.addEventListener("click", event => { if (event.target === overlay) this.closePreview(); });

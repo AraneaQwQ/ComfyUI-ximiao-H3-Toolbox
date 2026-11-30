@@ -22,8 +22,12 @@ import logging
 import math
 import os
 import re
+from typing import Optional
 
 logger = logging.getLogger(__name__)
+
+LEGACY_INPUT_ROOT = "h3-lvm-refs"
+CURRENT_INPUT_ROOT = "amiaomiao-h3-refs"
 
 # The official MiniMaxH3ReferenceToVideo autogrows ref_image_ (max 9) and
 # ref_audio_ (max 3); these are the same limits, so a slot always exists.
@@ -246,6 +250,16 @@ def trim_audio(audio: dict, start: float = 0.0, duration: float = 0.0) -> dict:
     return {"waveform": waveform[..., first:last], "sample_rate": sample_rate}
 
 
+def legacy_fallback_subfolder(subfolder: str) -> Optional[str]:
+    """Map retired ``h3-lvm-refs/...`` subfolders to ``amiaomiao-h3-refs/...``."""
+    sf = str(subfolder or "").strip().replace("\\", "/").strip("/")
+    if sf == LEGACY_INPUT_ROOT:
+        return CURRENT_INPUT_ROOT
+    if sf.startswith(LEGACY_INPUT_ROOT + "/"):
+        return CURRENT_INPUT_ROOT + sf[len(LEGACY_INPUT_ROOT):]
+    return None
+
+
 def resolve_media_path(roots: dict, entry: dict) -> str:
     """Resolve one entry to an existing file inside its declared folder."""
     folder = roots.get(entry["type"])
@@ -257,10 +271,16 @@ def resolve_media_path(roots: dict, entry: dict) -> str:
     target = os.path.realpath(os.path.join(root, subfolder, entry["filename"]))
     if os.path.commonpath([root, target]) != root:
         raise ValueError(f"{entry['filename']} is outside the {entry['type']} folder")
-    if not os.path.isfile(target):
-        raise ValueError(f"file not found in the {entry['type']} folder: "
-                         f"{os.path.join(subfolder, entry['filename']) if subfolder else entry['filename']}")
-    return target
+    if os.path.isfile(target):
+        return target
+    if entry["type"] == "input":
+        fallback_sf = legacy_fallback_subfolder(subfolder)
+        if fallback_sf:
+            alt = os.path.realpath(os.path.join(root, fallback_sf, entry["filename"]))
+            if os.path.commonpath([root, alt]) == root and os.path.isfile(alt):
+                return alt
+    raise ValueError(f"file not found in the {entry['type']} folder: "
+                     f"{os.path.join(subfolder, entry['filename']) if subfolder else entry['filename']}")
 
 
 def media_fingerprint(entries: list, roots: dict, extra: str = "") -> str:

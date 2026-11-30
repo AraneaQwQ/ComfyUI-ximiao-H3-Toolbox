@@ -425,6 +425,23 @@ export function createProjectBar({ parent, fields, cut, signal, toast, onSelect,
     actionsWrap.append(actions, form);
     block.append(actionsWrap);
 
+    const openDirBtn = button("打开项目本地目录", "folder-open", async () => {
+        const project = current();
+        if (!project || openDirBtn.disabled) return;
+        openDirBtn.disabled = true;
+        try {
+            await post(`${base}/project/open`, cut ? { project, scope } : { project }, signal);
+            if (!signal.aborted) toast(`已打开「${project}」本地目录`);
+        } catch (err) {
+            if (!signal.aborted) toast(`打开目录失败：${err.message}`, true);
+        } finally {
+            openDirBtn.disabled = false;
+        }
+    });
+    openDirBtn.classList.add("ahv3-open-dir-btn");
+    openDirBtn.title = `在系统资源管理器中打开「${current()}」的本地目录`;
+    block.append(openDirBtn);
+
     let browser, projects = [], request = 0;
     let deckState = { loaded: false, count: 0, coverUrl: "", updatedAt: "" };
 
@@ -437,6 +454,7 @@ export function createProjectBar({ parent, fields, cut, signal, toast, onSelect,
         if (!cut) eyebrowText.textContent = kind() === "single" ? "单采项目库" : "双采项目库";
         nameEl.textContent = selected;
         card.setAttribute("aria-label", `切换项目库：${selected}`);
+        openDirBtn.title = `在系统资源管理器中打开「${selected}」的本地目录`;
 
         const row = projects.find(r => r.name === selected) || null;
         const rowCount = row ? (row.count ?? row.segments ?? row.clips ?? row.segment_count ?? row.clip_count) : undefined;

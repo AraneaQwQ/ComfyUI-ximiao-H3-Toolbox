@@ -5,6 +5,17 @@ import {
     toPresetEntries, fromPresetEntries,
 } from "./refs_state.js";
 import { openLibraryBrowser } from "./library_browser.js";
+import {
+    attachLegacyImageFallback,
+    buildCardDeleteConfirm,
+    buildLegacyRefsBanner,
+    entryMatchesRecord,
+    entryStorageKey,
+    legacyFallbackViewUrl,
+    postDeleteUnreferencedMedia,
+    postRemoveCard,
+    syncSavedEntryPaths,
+} from "./ref_storage_sync.js";
 
 const DEFAULT_PROJECT = "H3_LVM";
 const DRAG_TYPE = "application/x-amiaomiao-ref-card";
@@ -134,6 +145,11 @@ export class RefHubPanel {
         this.flashCardId = null;
         this.showNotes = readShowNotes();
         this.flashTimer = null;
+        this.sessionUploads = new Set();
+        this.presetRefs = new Map();
+        this.presetLoading = new Set();
+        this.confirmDeleteCardId = null;
+        this.legacyBannerState = { confirmingLegacyDelete: false };
         this.root = el("div", "ahr ahr-hub");
         this.root.tabIndex = -1;
         // A run finishing while the user types must not rebuild the field under the cursor.
@@ -155,6 +171,9 @@ export class RefHubPanel {
         this.doc = parseDocument(value);
         this.projectOperation = null;
         this.projectChoice = null;
+        this.confirmDeleteCardId = null;
+        this.presetRefs.clear();
+        this.presetLoading.clear();
         this.purposeFilters = { image: FILTER_ALL, audio: FILTER_ALL, video: FILTER_ALL };
         this.restoreProjectBaselines();
         this.render();
@@ -330,6 +349,16 @@ export class RefHubPanel {
         this.body.inert = !!this.projectOperation;
         this.body.setAttribute("aria-busy", String(!!this.projectOperation));
         if (this.projectChoice?.kind === page) this.body.append(this.renderProjectChoice());
+        if (page === "image" || page === "audio") {
+            void this.ensureBoundPresetLoaded(page);
+            const legacyBanner = buildLegacyRefsBanner({
+                fetchJson: (path, options) => this.fetchJson(path, options),
+                toast: (msg, err) => this.toast(msg, err),
+                onChanged: () => { if (!this.disposed) this.render(); },
+                state: this.legacyBannerState,
+            });
+            if (legacyBanner) this.body.append(legacyBanner);
+        }
         if (page === "video") this.renderVideoPage(this.body);
         else if (page === "audio") this.renderAudioPage(this.body);
         else this.renderImagePage(this.body);
@@ -447,7 +476,30 @@ export class RefHubPanel {
         acts.append(saveBtn, createBtn, refreshBtn);
         actsWrap.append(acts);
         block.append(actsWrap);
+
+        const openDirBtn = textButton("打开项目本地目录", "folder-open", () => this.openRefProjectFolder(kind, openDirBtn),
+            "hub-btn hub-open-dir-btn");
+        openDirBtn.title = `在系统资源管理器中打开「${project}」的本地目录`;
+        block.append(openDirBtn);
         return block;
+    }
+
+    async openRefProjectFolder(kind, btn) {
+        const project = this.refProject(kind);
+        if (!project || btn?.disabled) return;
+        if (btn) btn.disabled = true;
+        try {
+            await this.fetchJson("/amiaomiao_h3/lvm/project/open", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ project, scope: kind }),
+            });
+            this.toast(`已打开「${project}」本地目录`);
+        } catch (error) {
+            this.toast(`打开目录失败：${error.message}`, true);
+        } finally {
+            if (btn) btn.disabled = false;
+        }
     }
 
     projectDirtyState(kind) {
@@ -1068,12 +1120,141 @@ export class RefHubPanel {
         return data;
     }
 
+    async ensureBoundPresetLoaded(kind) {
+        if (!this.api) return;
+        const binding = this.projectBinding(kind);
+        if (!binding) return;
+        const cached = this.presetRefs.get(kind);
+        if (cached && cached.project === binding.project && cached.revision === binding.revision) return;
+        const loadKey = `${kind}:${binding.project}:${binding.revision}`;
+        if (this.presetLoading.has(loadKey)) return;
+        this.presetLoading.add(loadKey);
+        try {
+            const data = await this.readRefProject(kind, binding.project);
+            if (this.disposed) return;
+            this.presetRefs.set(kind, {
+                project: binding.project,
+                revision: data.revision,
+                entries: Array.isArray(data.references) ? data.references : [],
+            });
+        } catch {
+            // Ignore transient load errors; user action will still validate with backend.
+        } finally {
+            this.presetLoading.delete(loadKey);
+        }
+    }
+
     async writeRefProject(kind, project, revision) {
         const result = await this.fetchJson("/amiaomiao_h3/lvm/ref_presets", { method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ kind, project, expected_revision: revision, entries: toPresetEntries(this.doc, kind) }) });
         if (typeof result.revision !== "string") throw new Error("保存响应无效，请重启 ComfyUI 后重试。");
+        if (Array.isArray(result.entries)) {
+            syncSavedEntryPaths(this.doc[`${kind}s`], result.entries);
+            for (const entry of result.entries) {
+                this.sessionUploads.delete(entryStorageKey(entry));
+            }
+            this.presetRefs.set(kind, { project: result.name || project, revision: result.revision, entries: result.entries });
+        } else {
+            this.presetRefs.set(kind, { project: result.name || project, revision: result.revision, entries: toPresetEntries(this.doc, kind) });
+        }
         return result;
+    }
+
+    isCardSavedInBoundProject(kind, card) {
+        const binding = this.projectBinding(kind);
+        if (!binding) return false;
+        if (this.sessionUploads.has(entryStorageKey(card))) return false;
+        const cached = this.presetRefs.get(kind);
+        if (cached && cached.project === binding.project) {
+            return cached.entries.some(rec => entryMatchesRecord(card, rec));
+        }
+        return true;
+    }
+
+    async requestDeleteRefCard(kind, card) {
+        if (!card) return;
+        if (this.previewAudioId === card.id) this.stopAudio();
+        if (this.isCardSavedInBoundProject(kind, card)) {
+            this.confirmDeleteCardId = card.id;
+            this.render();
+            return;
+        }
+        const project = this.refProject(kind);
+        removeCard(this.doc, kind, card.id);
+        this.save(true);
+        if ((card.type || "input") !== "input" || !this.api) return;
+        try {
+            const res = await postDeleteUnreferencedMedia({
+                fetchJson: (p, o) => this.fetchJson(p, o),
+                kind,
+                project,
+                entry: card,
+                keepEntries: toPresetEntries(this.doc, kind),
+            });
+            if (this.disposed) return;
+            if (res?.deleted) this.toast("已移除卡片并清理本地文件");
+            else if (res?.reason === "referenced") this.toast("已移除卡片（其他项目或卡片仍在使用该文件，已保留）");
+        } catch (err) {
+            if (!this.disposed) this.toast(`移除卡片成功，本地清理失败：${err.message}`, true);
+        }
+    }
+
+    buildRefDeleteConfirm(kind, card, compact) {
+        const project = this.refProject(kind);
+        const binding = this.projectBinding(kind);
+        return buildCardDeleteConfirm({
+            compact,
+            project,
+            onDeleteBoth: async () => {
+                const wasDirty = this.projectDirtyState(kind).dirty;
+                const remaining = toPresetEntries(this.doc, kind).filter(item =>
+                    (card.id && item.card_id ? item.card_id !== card.id : !entryMatchesRecord(item, card))
+                );
+                try {
+                    const res = await postRemoveCard({
+                        fetchJson: (p, o) => this.fetchJson(p, o),
+                        kind,
+                        project,
+                        entry: card,
+                        expectedRevision: binding?.revision,
+                        deleteFile: true,
+                        keepEntries: remaining,
+                    });
+                    if (this.disposed) return;
+                    if (this.previewAudioId === card.id) this.stopAudio();
+                    removeCard(this.doc, kind, card.id);
+                    this.confirmDeleteCardId = null;
+                    const cached = this.presetRefs.get(kind);
+                    if (cached && cached.project === project) {
+                        cached.entries = cached.entries.filter(rec => !entryMatchesRecord(card, rec));
+                        if (res.revision) cached.revision = res.revision;
+                    }
+                    if (res.revision) {
+                        if (!wasDirty) this.bindProject(kind, project, res.revision);
+                        else if (this.projectBinding(kind)) this.doc.ui[`${kind}_project_binding`].revision = res.revision;
+                    }
+                    this.projects.delete(kind);
+                    this.save(true);
+                    this.toast(res.file_deleted
+                        ? "已从项目库删除并清理本地文件"
+                        : "已从项目库移除卡片（其他项目仍在引用该文件，已保留）");
+                } catch (err) {
+                    if (!this.disposed) this.toast(err.message, true);
+                }
+            },
+            onRemoveOnly: () => {
+                if (this.previewAudioId === card.id) this.stopAudio();
+                removeCard(this.doc, kind, card.id);
+                this.confirmDeleteCardId = null;
+                this.save(true);
+                this.toast("已从当前面板移出（点击「保存改动」后将清理未引用文件）");
+            },
+            onCancel: () => {
+                this.confirmDeleteCardId = null;
+                this.render();
+            },
+        });
     }
 
     async runProjectAction(action) {
@@ -1186,9 +1367,15 @@ export class RefHubPanel {
             if (!data.revision) throw new Error(`项目「${target}」不存在，当前卡片未更改。`);
             this.closePreview();
             this.stopAudio();
+            this.confirmDeleteCardId = null;
             this.results.clear();
             fromPresetEntries(this.doc, kind, data.references, target === source && !!binding);
             this.purposeFilters[kind] = FILTER_ALL;
+            this.presetRefs.set(kind, {
+                project: data.project_name || target,
+                revision: data.revision,
+                entries: Array.isArray(data.references) ? data.references : [],
+            });
             this.bindProject(kind, data.project_name || target, data.revision);
             this.projects.delete(kind);
             this.save();
@@ -1221,7 +1408,10 @@ export class RefHubPanel {
                 this.bindProject(kind, saved.name, saved.revision);
                 this.projects.delete(kind);
                 this.save();
-                return `已保存到${KIND_NAMES[kind]}项目「${project}」`;
+                const prunedCount = Array.isArray(saved.pruned) ? saved.pruned.length : 0;
+                return prunedCount
+                    ? `已保存到${KIND_NAMES[kind]}项目「${project}」（已清理 ${prunedCount} 个未引用文件）`
+                    : `已保存到${KIND_NAMES[kind]}项目「${project}」`;
             } catch (err) {
                 if (err.status !== 409) throw err;
                 const latest = await this.readRefProject(kind, project);
@@ -1554,7 +1744,9 @@ export class RefHubPanel {
         const info = this.labels.get(card.id);
         const preview = () => {
             if (Date.now() < this.suppressPreviewUntil) return;
-            this.openPreview("image", this.fileUrl(card), card.name || card.filename);
+            const primary = this.fileUrl(card);
+            const fallback = legacyFallbackViewUrl(p => this.url(p), card);
+            this.openPreview("image", primary, card.name || card.filename, fallback);
         };
 
         // Band 1: Top Nameplate Bar (Drag Badge + Full-Width Name Input)
@@ -1581,7 +1773,10 @@ export class RefHubPanel {
         image.loading = "lazy";
         image.draggable = false;
         image.src = this.fileUrl(card, "/amiaomiao_h3/lvm/image_thumbnail");
-        image.addEventListener("error", () => { if (!image.dataset.fallback) { image.dataset.fallback = "1"; image.src = this.fileUrl(card); } });
+        attachLegacyImageFallback(image, {
+            primaryFallbackUrl: this.fileUrl(card),
+            legacyFallbackUrl: legacyFallbackViewUrl(p => this.url(p), card),
+        });
         media.append(image);
         media.addEventListener("click", preview);
         this.bindImagePointerDrag(media, node, card, "grid");
@@ -1610,12 +1805,11 @@ export class RefHubPanel {
 
         const delBtn = el("button", "hub-tbtn is-del", "×");
         delBtn.type = "button";
-        delBtn.title = "移除卡片（文件不会被删除）";
+        delBtn.title = "移除卡片（未入库直接清理本地文件，已入库可选择同步删除）";
         delBtn.setAttribute("aria-label", "移除卡片");
         delBtn.addEventListener("click", event => {
             event.stopPropagation();
-            removeCard(this.doc, "image", card.id);
-            this.save(true);
+            void this.requestDeleteRefCard("image", card);
         });
         acts.append(toggleBtn, delBtn);
         foot.append(purpose, acts);
@@ -1648,6 +1842,9 @@ export class RefHubPanel {
 
         body.append(dim, foot, noteSlot);
         node.append(head, media, body);
+        if (this.confirmDeleteCardId === card.id) {
+            node.append(this.buildRefDeleteConfirm("image", card, true));
+        }
         return node;
     }
 
@@ -1662,7 +1859,9 @@ export class RefHubPanel {
         const idxInAct = card.skip ? -1 : activeCards.findIndex(item => item.id === card.id);
         const preview = () => {
             if (Date.now() < this.suppressPreviewUntil) return;
-            this.openPreview("image", this.fileUrl(card), card.name || card.filename);
+            const primary = this.fileUrl(card);
+            const fallback = legacyFallbackViewUrl(p => this.url(p), card);
+            this.openPreview("image", primary, card.name || card.filename, fallback);
         };
 
         const grip = el("div", "hub-row-grip", "⋮⋮");
@@ -1676,7 +1875,10 @@ export class RefHubPanel {
         image.loading = "lazy";
         image.draggable = false;
         image.src = this.fileUrl(card, "/amiaomiao_h3/lvm/image_thumbnail");
-        image.addEventListener("error", () => { if (!image.dataset.fallback) { image.dataset.fallback = "1"; image.src = this.fileUrl(card); } });
+        attachLegacyImageFallback(image, {
+            primaryFallbackUrl: this.fileUrl(card),
+            legacyFallbackUrl: legacyFallbackViewUrl(p => this.url(p), card),
+        });
         const badge = el("span", `hub-row-badge${info ? "" : " is-off"}`, this.shortImageBadge(card));
         thumb.append(image, badge);
         thumb.addEventListener("click", preview);
@@ -1719,16 +1921,18 @@ export class RefHubPanel {
 
         const delBtn = el("button", "ahr-icon-btn hub-icon-btn is-danger hub-row-del", "×");
         delBtn.type = "button";
-        delBtn.title = "移除卡片（文件不会被删除）";
+        delBtn.title = "移除卡片（未入库直接清理本地文件，已入库可选择同步删除）";
         delBtn.setAttribute("aria-label", "移除卡片");
         delBtn.addEventListener("click", event => {
             event.stopPropagation();
-            removeCard(this.doc, "image", card.id);
-            this.save(true);
+            void this.requestDeleteRefCard("image", card);
         });
         acts.append(toggleBtn, delBtn);
 
         node.append(grip, thumb, fields, acts);
+        if (this.confirmDeleteCardId === card.id) {
+            node.append(this.buildRefDeleteConfirm("image", card, false));
+        }
         this.bindImagePointerDrag(grip, node, card, "vertical");
         this.bindImagePointerDrag(thumb, node, card, "vertical");
         return node;
@@ -1746,6 +1950,13 @@ export class RefHubPanel {
                 probe.onload = () => {
                     this.imageSizes.set(url, [probe.naturalWidth, probe.naturalHeight]);
                     this.refreshImageSizes();
+                };
+                const legacyUrl = legacyFallbackViewUrl(p => this.url(p), card);
+                probe.onerror = () => {
+                    if (legacyUrl && !probe.dataset.fallback) {
+                        probe.dataset.fallback = "1";
+                        probe.src = legacyUrl;
+                    }
                 };
                 probe.src = url;
             }
@@ -2214,13 +2425,11 @@ export class RefHubPanel {
 
         const delBtn = el("button", "ahr-icon-btn hub-icon-btn is-danger hub-row-del", "×");
         delBtn.type = "button";
-        delBtn.title = "移除卡片（文件不会被删除）";
+        delBtn.title = "移除卡片（未入库直接清理本地文件，已入库可选择同步删除）";
         delBtn.setAttribute("aria-label", "移除卡片");
         delBtn.addEventListener("click", event => {
             event.stopPropagation();
-            if (this.previewAudioId === card.id) this.stopAudio();
-            removeCard(this.doc, "audio", card.id);
-            this.save(true);
+            void this.requestDeleteRefCard("audio", card);
         });
         acts.append(toggleBtn, delBtn);
         r1.append(grip, play, badge, name, purpose, acts);
@@ -2268,6 +2477,9 @@ export class RefHubPanel {
         r3.append(noteSlot);
 
         node.append(r1, r2, r3);
+        if (this.confirmDeleteCardId === card.id) {
+            node.append(this.buildRefDeleteConfirm("audio", card, false));
+        }
         this.bindAudioPointerDrag(grip, node, card);
         return node;
     }
@@ -2355,13 +2567,11 @@ export class RefHubPanel {
 
         const delBtn = el("button", "ahr-icon-btn hub-icon-btn is-danger hub-row-del", "×");
         delBtn.type = "button";
-        delBtn.title = "移除卡片（文件不会被删除）";
+        delBtn.title = "移除卡片（未入库直接清理本地文件，已入库可选择同步删除）";
         delBtn.setAttribute("aria-label", "移除卡片");
         delBtn.addEventListener("click", event => {
             event.stopPropagation();
-            if (this.previewAudioId === card.id) this.stopAudio();
-            removeCard(this.doc, "audio", card.id);
-            this.save(true);
+            void this.requestDeleteRefCard("audio", card);
         });
         acts.append(toggleBtn, delBtn);
 
@@ -2400,6 +2610,9 @@ export class RefHubPanel {
             if (durCtl) durCtl.input.value = String(card.duration || 0);
             syncDrawerBtn();
         });
+        if (this.confirmDeleteCardId === card.id) {
+            node.append(this.buildRefDeleteConfirm("audio", card, false));
+        }
         this.bindAudioPointerDrag(grip, node, card);
         return node;
     }
@@ -3174,6 +3387,7 @@ export class RefHubPanel {
         const card = { filename: data.name, subfolder: data.subfolder || subfolder, type: data.type || "input",
             name: nameFromFile(file.name) };
         if (kind === "audio") Object.assign(card, { start: 0, duration: 0 });
+        this.sessionUploads.add(entryStorageKey(card));
         return card;
     }
 
@@ -3216,7 +3430,11 @@ export class RefHubPanel {
         const key = `${card.type}/${card.subfolder}/${card.filename}`;
         if (!peakCache.has(key)) {
             peakCache.set(key, (async () => {
-                const response = await fetch(this.fileUrl(card));
+                let response = await fetch(this.fileUrl(card));
+                if (!response.ok) {
+                    const altUrl = legacyFallbackViewUrl(p => this.url(p), card);
+                    if (altUrl) response = await fetch(altUrl);
+                }
                 const buffer = await response.arrayBuffer();
                 const context = new (window.AudioContext || window.webkitAudioContext)();
                 try {
@@ -3366,12 +3584,20 @@ export class RefHubPanel {
         }, { once: true });
         audio.addEventListener("pause", () => finish());
         audio.addEventListener("ended", () => finish());
-        audio.addEventListener("error", () => finish(true));
+        const altAudioUrl = legacyFallbackViewUrl(p => this.url(p), card);
+        audio.addEventListener("error", () => {
+            if (altAudioUrl && !audio.dataset.fallback) {
+                audio.dataset.fallback = "1";
+                audio.src = altAudioUrl;
+                return;
+            }
+            finish(true);
+        });
         audio.src = this.fileUrl(card);
     }
 
     // ---------- preview & manifest ----------
-    openPreview(kind, src, title) {
+    openPreview(kind, src, title, fallbackSrc = "") {
         this.closePreview();
         const overlay = el("div", "ahr-preview");
         const frame = el("div", "ahr-preview-frame");
@@ -3379,6 +3605,14 @@ export class RefHubPanel {
         head.append(el("span", "", title || ""), iconButton("times", "关闭", () => this.closePreview()));
         const media = kind === "video" ? el("video") : el("img");
         media.src = src;
+        if (fallbackSrc) {
+            media.addEventListener("error", () => {
+                if (!media.dataset.fallback) {
+                    media.dataset.fallback = "1";
+                    media.src = fallbackSrc;
+                }
+            });
+        }
         if (kind === "video") { media.controls = true; media.autoplay = true; }
         frame.append(head, media);
         overlay.append(frame);

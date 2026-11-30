@@ -50,6 +50,7 @@ html[data-amiaomiao-h3-large-buttons] .ahc-picker .ahc-tbtn { height: 32px; min-
 html[data-amiaomiao-h3-large-buttons] .ahc-picker .ahc-utab { height: 42px; font-size: calc(14px * var(--h3-font-scale, 1)); }
 html[data-amiaomiao-h3-large-buttons] .ahc-picker .ahc-unit-field { height: 36px; width: 92px; }
 html[data-amiaomiao-h3-large-buttons] .ahl-overlay .ahl-order-btn { height: auto; min-height: 34px; font-size: calc(13px * var(--h3-font-scale, 1)); }
+html[data-amiaomiao-h3-large-buttons] .ahl-overlay .ahc-copy-btn { min-height: 30px; padding: 0 10px; font-size: calc(12.5px * var(--h3-font-scale, 1)); }
 html[data-amiaomiao-h3-large-buttons] :is(.ahr, .ahl-overlay, .ahr-preview) :is(.ahr-icon-btn, .ahl-icon-btn) { min-inline-size: 42px; }
 html[data-amiaomiao-h3-large-buttons] .ahr .ahr-card-tools :is(.ahr-btn, .ahr-icon-btn) { min-height: 46px; }
 html[data-amiaomiao-h3-large-buttons] .ahr .ahr-card-tools .ahr-icon-btn { min-inline-size: 46px; }
@@ -63,6 +64,8 @@ html[data-amiaomiao-h3-large-buttons] :is(.ahr, .ahl-overlay, .h3p-root, .ahr-pr
 html[data-amiaomiao-h3-large-buttons] .ahr .ahr-pool-option { min-height: 56px; }
 html[data-amiaomiao-h3-large-buttons] .ahr .ahs-seg button { min-inline-size: 42px; }
 html[data-amiaomiao-h3-large-buttons] .ahr.ahr-hub :is(.ahr-btn.hub-btn, .ahr-icon-btn.hub-icon-btn, .hub-btn, .hub-icon-btn) { min-height: 36px; font-size: calc(13.5px * var(--h3-font-scale, 1)); }
+html[data-amiaomiao-h3-large-buttons] .ahr.ahr-hub .hub-legacy-acts .hub-btn { min-height: 32px; height: auto; font-size: calc(12.5px * var(--h3-font-scale, 1)); }
+html[data-amiaomiao-h3-large-buttons] .ahr.ahr-hub .hub-card-confirm-acts .hub-btn { min-height: 31px; font-size: calc(12.5px * var(--h3-font-scale, 1)); }
 html[data-amiaomiao-h3-large-buttons] .ahr.ahr-hub .ahr-icon-btn.hub-icon-btn { width: 36px; min-width: 36px; min-inline-size: 36px; min-height: 36px; height: 36px; }
 html[data-amiaomiao-h3-large-buttons] .ahr.ahr-hub .hub-seg button { min-height: 30px; font-size: calc(13px * var(--h3-font-scale, 1)); }
 html[data-amiaomiao-h3-large-buttons] .ahr.ahr-hub .hub-tag-chip { height: auto; min-height: 30px; font-size: calc(12.5px * var(--h3-font-scale, 1)); }
@@ -305,6 +308,9 @@ html[data-amiaomiao-h3-theme="light"] .ahr.ahr-hub {
 }
 html[data-amiaomiao-h3-theme="light"] .ahr.ahr-hub .hub-btn.is-primary,
 html[data-amiaomiao-h3-theme="light"] .ahr.ahr-hub .hub-btn.is-primary:hover:not(:disabled) { color: #ffffff; }
+html[data-amiaomiao-h3-theme="light"] .ahr.ahr-hub .hub-btn.is-danger:hover:not(:disabled),
+html[data-amiaomiao-h3-theme="light"] .ahr.ahr-hub .hub-btn.is-danger-solid,
+html[data-amiaomiao-h3-theme="light"] .ahr.ahr-hub .hub-btn.is-danger-solid:hover:not(:disabled) { color: #ffffff; }
 html[data-amiaomiao-h3-theme="light"] .hub-drag-ghost {
     background: rgba(255, 255, 255, 0.96);
     color: var(--h3-ui-text, #0f172a);

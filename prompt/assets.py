@@ -4,6 +4,17 @@ import json
 from pathlib import Path
 from urllib.parse import urlencode
 
+try:
+    from ..long_video.core.ref_media import legacy_fallback_subfolder
+except ImportError:
+    def legacy_fallback_subfolder(subfolder: str):
+        sf = str(subfolder or "").strip().replace("\\", "/").strip("/")
+        if sf == "h3-lvm-refs":
+            return "amiaomiao-h3-refs"
+        if sf.startswith("h3-lvm-refs/"):
+            return "amiaomiao-h3-refs" + sf[len("h3-lvm-refs"):]
+        return None
+
 
 def _inside(root, *parts):
     root = Path(root).resolve()
@@ -62,6 +73,12 @@ def read_assets(selectors, roots):
                     filename = entry.get("filename", "")
                     subfolder = entry.get("subfolder", "")
                     path = _inside(root, subfolder, filename)
+                    if root_type == "input" and not path.is_file():
+                        alt_sf = legacy_fallback_subfolder(subfolder)
+                        if alt_sf:
+                            alt_path = _inside(root, alt_sf, filename)
+                            if alt_path.is_file():
+                                path = alt_path
                     active_slot += not entry.get("skip", False)
                     output.append({
                         "id": _identity([node_id, kind, root_type, str(path)]),
