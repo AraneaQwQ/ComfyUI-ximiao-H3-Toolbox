@@ -319,7 +319,7 @@ app.registerExtension({
             const stylesheet = document.createElement("link");
             stylesheet.id = "amiaomiao-h3-ui-theme-style";
             stylesheet.rel = "stylesheet";
-            stylesheet.href = new URL("./ui_theme.css?v=20261130b", import.meta.url).href;
+            stylesheet.href = new URL("./ui_theme.css?v=20261201a", import.meta.url).href;
             document.head.append(stylesheet);
         }
         applyDisplaySettings();

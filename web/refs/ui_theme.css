@@ -65,6 +65,7 @@ html[data-amiaomiao-h3-large-buttons] .ahr .ahr-pool-option { min-height: 56px; 
 html[data-amiaomiao-h3-large-buttons] .ahr .ahs-seg button { min-inline-size: 42px; }
 html[data-amiaomiao-h3-large-buttons] .ahr.ahr-hub :is(.ahr-btn.hub-btn, .ahr-icon-btn.hub-icon-btn, .hub-btn, .hub-icon-btn) { min-height: 36px; font-size: calc(13.5px * var(--h3-font-scale, 1)); }
 html[data-amiaomiao-h3-large-buttons] .ahr.ahr-hub .hub-legacy-acts .hub-btn { min-height: 32px; height: auto; font-size: calc(12.5px * var(--h3-font-scale, 1)); }
+html[data-amiaomiao-h3-large-buttons] .ahr.ahr-hub .hub-choice-actions .hub-btn { min-height: 32px; height: auto; padding: 5px 12px; font-size: calc(12.5px * var(--h3-font-scale, 1)); }
 html[data-amiaomiao-h3-large-buttons] .ahr.ahr-hub .hub-card-confirm-acts .hub-btn { min-height: 31px; font-size: calc(12.5px * var(--h3-font-scale, 1)); }
 html[data-amiaomiao-h3-large-buttons] .ahr.ahr-hub .ahr-icon-btn.hub-icon-btn { width: 36px; min-width: 36px; min-inline-size: 36px; min-height: 36px; height: 36px; }
 html[data-amiaomiao-h3-large-buttons] .ahr.ahr-hub .hub-seg button { min-height: 30px; font-size: calc(13px * var(--h3-font-scale, 1)); }

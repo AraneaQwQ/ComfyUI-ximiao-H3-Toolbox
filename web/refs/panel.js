@@ -1087,7 +1087,11 @@ export class RefHubPanel {
     chooseProjectAction(kind, message, actions) {
         this.projectChoice = { kind, message, actions };
         this.render();
-        this.body.querySelector(".ahr-project-choice button:last-child")?.focus();
+        if (this.body) {
+            this.body.scrollTop = 0;
+            this.body.scrollLeft = 0;
+        }
+        this.body?.querySelector(".ahr-project-choice button:last-child")?.focus({ preventScroll: true });
     }
 
     renderProjectChoice() {

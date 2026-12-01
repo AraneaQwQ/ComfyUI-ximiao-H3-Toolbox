@@ -4280,7 +4280,14 @@ button.ahl-thumb:hover {
 }
 .ahr-hub .hub-active-filter:hover { background-color: color-mix(in srgb, var(--hub-kind) 24%, var(--hub-input)); }
 .ahr-hub .hub-active-filter .pi { font-size: 10px; }
-.ahr-hub .hub-stage-actions { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+.ahr-hub .hub-stage-actions { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-left: auto; min-width: 0; }
+.ahr-hub .hub-stage-actions .ahr-clear-confirm {
+    height: auto;
+    min-height: 32px;
+    padding: 3px 4px 3px 10px;
+    flex-wrap: wrap;
+    white-space: normal;
+}
 
 .ahr-hub .hub-stage-scroll {
     flex: 1 1 auto;
@@ -4294,29 +4301,56 @@ button.ahl-thumb:hover {
     scrollbar-width: thin;
     scrollbar-gutter: stable;
 }
+.ahr-hub .hub-stage-scroll > * {
+    min-width: 0;
+}
 
 /* Project conflict / confirmation banner inside .ahr-hub stage */
 .ahr-hub .ahr-project-choice {
+    flex: none;
     display: flex;
     flex-direction: column;
-    align-items: flex-start;
-    gap: 8px;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: 9px;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
     height: auto;
-    padding: 10px 12px;
-    border-radius: 10px;
-    border: 1px solid color-mix(in srgb, var(--hub-warn) 50%, transparent);
-    background: color-mix(in srgb, var(--hub-warn) 10%, var(--hub-input));
+    min-height: 0;
+    padding: 11px 13px;
+    border-radius: 11px;
+    border: 1px solid color-mix(in srgb, var(--hub-warn) 48%, var(--hub-line));
+    background: color-mix(in srgb, var(--hub-warn) 10%, var(--hub-surface));
+    box-shadow: var(--hub-sheen);
     white-space: normal;
+    box-sizing: border-box;
 }
 .ahr-hub .ahr-project-choice .ahr-clear-text {
+    display: block;
+    width: 100%;
+    min-width: 0;
     color: var(--ahr-text);
     font-size: calc(12.5px * var(--h3-font-scale, 1));
+    font-weight: 600;
     line-height: 1.5;
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 .ahr-hub .hub-choice-actions {
     display: flex;
+    align-items: center;
     flex-wrap: wrap;
     gap: 6px;
+    width: 100%;
+    min-width: 0;
+}
+.ahr-hub .ahr-project-choice .ahr-btn {
+    height: auto;
+    min-height: 29px;
+    padding: 4px 11px;
+    white-space: normal;
+    line-height: 1.3;
 }
 
 /* Inline card removal confirm (grid card scrim + list/audio row bar) */

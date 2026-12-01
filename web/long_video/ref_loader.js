@@ -32,8 +32,8 @@ import {
 
 try {
     const sheets = [
-        ["amiaomiao-h3-refs-style", "../refs/refs.css?v=20261130b"],
-        ["amiaomiao-h3-ui-theme-style", "../refs/ui_theme.css?v=20261130b"],
+        ["amiaomiao-h3-refs-style", "../refs/refs.css?v=20261201a"],
+        ["amiaomiao-h3-ui-theme-style", "../refs/ui_theme.css?v=20261201a"],
         ["amiaomiao-amiao-h3ref-styles", "./ref_loader.css?v=20261127y"],
     ];
     for (const [styleId, path] of sheets) {
@@ -2530,7 +2530,11 @@ class RefLoaderPanel {
     chooseProjectAction(message, actions) {
         this.projectChoice = { message, actions };
         this.render();
-        this.body?.querySelector(".ahr-project-choice button:last-child")?.focus();
+        if (this.body) {
+            this.body.scrollTop = 0;
+            this.body.scrollLeft = 0;
+        }
+        this.body?.querySelector(".ahr-project-choice button:last-child")?.focus({ preventScroll: true });
     }
 
     renderProjectChoice() {
