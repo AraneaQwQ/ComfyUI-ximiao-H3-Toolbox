@@ -28,6 +28,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
@@ -293,7 +294,7 @@ def parse_probe_json(payload: Dict[str, Any]) -> Dict[str, Any]:
     out: Dict[str, Any] = {
         "width": 0, "height": 0, "fps": 0.0, "frames": 0, "duration": 0.0,
         "frames_estimated": False, "has_audio": False, "sample_rate": 0,
-        "vcodec": "", "acodec": "",
+        "vcodec": "", "acodec": "", "video_duration": 0.0,
     }
     format_duration = _parse_rate((payload.get("format") or {}).get("duration"))
 
@@ -303,7 +304,9 @@ def parse_probe_json(payload: Dict[str, Any]) -> Dict[str, Any]:
             out["width"] = int(stream.get("width") or 0)
             out["height"] = int(stream.get("height") or 0)
             out["fps"] = _parse_rate(stream.get("avg_frame_rate") or stream.get("r_frame_rate"))
-            out["duration"] = _parse_rate(stream.get("duration")) or format_duration
+            out["video_duration"] = _parse_rate(stream.get("duration"))
+            duration = out["video_duration"] or format_duration
+            out["duration"] = max(out["duration"], duration)
             out["vcodec"] = str(stream.get("codec_name") or "")
             nb = stream.get("nb_frames")
             try:
@@ -312,8 +315,8 @@ def parse_probe_json(payload: Dict[str, Any]) -> Dict[str, Any]:
                 nb_frames = 0
             if nb_frames > 0:
                 out["frames"] = nb_frames
-            elif out["duration"] > 0 and out["fps"] > 0:
-                out["frames"] = int(round(out["duration"] * out["fps"]))
+            elif duration > 0 and out["fps"] > 0:
+                out["frames"] = int(round(duration * out["fps"]))
                 out["frames_estimated"] = True
         elif kind == "audio" and not out["has_audio"]:
             out["has_audio"] = True
@@ -454,6 +457,32 @@ def concat_list_text(paths: List[str]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _normalize_mixed_audio(ffmpeg_bin, paths, folder):
+    probes = [probe_video_streams(path) for path in paths]
+    if not all(probes) or all(probe["has_audio"] for probe in probes):
+        return paths
+
+    # The concat demuxer needs the same stream layout in every file.
+    normalized = []
+    for index, (path, probe) in enumerate(zip(paths, probes)):
+        target = os.path.join(folder, f"{index}.mp4")
+        cmd = [ffmpeg_bin, "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", path]
+        if probe["has_audio"]:
+            cmd += ["-map", "0:v:0", "-map", "0:a:0", "-af", "apad"]
+        else:
+            cmd += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-map", "0:v:0", "-map", "1:a:0"]
+        duration = probe["video_duration"]
+        if not duration and probe["fps"] and not probe["frames_estimated"]:
+            duration = probe["frames"] / probe["fps"]
+        cmd += ["-t", str(duration)] if duration else ["-shortest"]
+        cmd += ["-c:v", "copy", "-c:a", "aac", "-ar", "48000", "-ac", "2", target]
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=3600)
+        if proc.returncode or not os.path.isfile(target) or os.path.getsize(target) == 0:
+            raise ValueError(f"第 {index + 1} 段的音轨无法对齐到画面：{(proc.stderr or '').strip()}")
+        normalized.append(target)
+    return normalized
+
+
 def concat_videos(paths: List[str], output_path: str, mode: str,
                   fps: float = 24.0, has_audio: bool = False,
                   output_speed: float = 1.0) -> Tuple[str, str]:
@@ -462,12 +491,12 @@ def concat_videos(paths: List[str], output_path: str, mode: str,
     if not ffmpeg_bin:
         raise ValueError("h3_clipstream: 找不到 ffmpeg，无法拼接。请确认 ffmpeg 在 PATH 中（归档卡片视频时也用得到它）。")
 
-    list_path = os.path.join(os.path.dirname(os.path.abspath(output_path)),
-                             "_concat_%s.txt" % datetime.now().strftime("%Y%m%d_%H%M%S_%f"))
-    with open(list_path, "w", encoding="utf-8") as stream:
-        stream.write(concat_list_text(paths))
-
-    try:
+    with tempfile.TemporaryDirectory(prefix="_h3_concat_", dir=os.path.dirname(os.path.abspath(output_path))) as folder:
+        if mode != JOIN_COPY and has_audio and len(paths) > 1:
+            paths = _normalize_mixed_audio(ffmpeg_bin, paths, folder)
+        list_path = os.path.join(folder, "input.ffconcat")
+        with open(list_path, "w", encoding="utf-8") as stream:
+            stream.write(concat_list_text([os.path.abspath(path) for path in paths]))
         base = [ffmpeg_bin, "-y", "-f", "concat", "-safe", "0", "-i", list_path]
         if mode == JOIN_COPY:
             cmd = base + ["-c", "copy", "-movflags", "+faststart", output_path]
@@ -480,7 +509,7 @@ def concat_videos(paths: List[str], output_path: str, mode: str,
                 cmd += ["-r", str(fps)]
             cmd += ["-movflags", "+faststart"]
             if has_audio:
-                cmd += ["-c:a", "aac", "-b:a", "192k"]
+                cmd += ["-map", "0:v:0", "-map", "0:a:0", "-c:a", "aac", "-b:a", "192k"]
                 if abs(float(output_speed) - 1.0) > 1e-9:
                     cmd += ["-filter:a", atempo_filter(output_speed)]
             cmd.append(output_path)
@@ -490,11 +519,6 @@ def concat_videos(paths: List[str], output_path: str, mode: str,
             raise ValueError("h3_clipstream: ffmpeg 拼接失败（退出码 %s）：%s"
                              % (proc.returncode, " | ".join(tail) or "ffmpeg 没有输出错误信息"))
         return ("copy" if mode == JOIN_COPY else "reencode"), (proc.stderr or "")
-    finally:
-        try:
-            os.remove(list_path)
-        except OSError:
-            pass
 
 
 _LAST_OUTPUTS: Dict[Tuple[str, str], str] = {}
