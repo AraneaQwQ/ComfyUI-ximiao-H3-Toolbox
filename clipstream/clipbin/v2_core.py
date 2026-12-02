@@ -106,6 +106,8 @@ def variant_summary(clip: Dict[str, Any]) -> Dict[str, float]:
 def make_link(project: str, mode: str, target: Optional[Dict[str, Any]], note: str = "",
               passes: str = FLOW_DUAL, context: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """What the Picker hands to the Saver: where to save and what this run continued from."""
+    parent_context = (target or {}).get("stage_context") or {}
+    parent_motion = parent_context.get("motion_passes") or {}
     return {
         "version": LINK_VERSION,
         "project": project,
@@ -115,6 +117,9 @@ def make_link(project: str, mode: str, target: Optional[Dict[str, Any]], note: s
         "parent_shot": shot_label(target),
         "note": note,
         "context": dict(context or normalize_context()),
+        **({"parent_geiru_drop": True}
+           if parent_context.get("geiru_drop") is True else {}),
+        **({"parent_motion_passes": parent_motion} if parent_motion else {}),
     }
 
 

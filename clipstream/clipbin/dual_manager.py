@@ -343,6 +343,9 @@ def save_stage_asset(project_name, *, plan, context, workflow_mode, **kwargs):
             card = {k: v for k, v in old.items() if k not in ("locked", "stage_revision")}
             card["stage_revision"] = uuid4().hex
             card["variants"] = {**card["variants"], "二采": asdict(meta.variants["二采"])}
+            if plan.get("motion_passes"):
+                # The picker already merged the new second-pass settings with the saved first pass.
+                card["stage_context"] = context
             merged_seeds = {}
             if isinstance(old.get("seeds"), dict):
                 merged_seeds.update(old["seeds"])

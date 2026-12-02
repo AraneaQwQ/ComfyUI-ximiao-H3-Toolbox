@@ -20,6 +20,11 @@ the combined work is distributed under the stricter of their licenses, **GPLv3**
   plugin cannot clash: `refine_blend.py` (Refine Blend), `join_match.py`
   (Join Match), `sigma_tools.py` (Sigmas Tail).
 
+* Motion Context V2 adapts Masked Hold and Geiru Drop from v0.8.0
+  (`949d3e5`). Upstream credits Roycho (Geiru Context Suite) and seitanism
+  (MultiRef) for the masked-hold method. The Toolbox port keeps its audio
+  opt-in and stores the export endpoint with each stage card.
+
 ## 2. Clip Bin visual media pool
 * Upstream: [knoic/ComfyUI-MiniMaxH3-PrefixStream](https://github.com/knoic/ComfyUI-MiniMaxH3-PrefixStream)
 * Author: knoic

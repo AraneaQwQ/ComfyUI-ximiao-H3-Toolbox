@@ -15,11 +15,15 @@ from .v2_core import (FLOW_SINGLE, LATEST, MODE_CONTINUE, is_latest, normalize_m
 
 LOGGER = logging.getLogger(__name__)
 PICKER = "AmiaomiaoH3_MiniMaxClipStagePicker"
+PICKERS = (PICKER, "AmiaomiaoH3_MiniMaxClipStagePickerMotionV2")
 SAVER = "AmiaomiaoH3_MiniMaxClipStageSaver"
 ERROR = "AmiaomiaoH3_MiniMaxClipStageError"
 PREPARE = "AmiaomiaoH3_SecondPassPrepare"
 SAMPLER = "SamplerCustomAdvanced"
 RELEASE_TEXT_ENCODER = "AmiaomiaoH3_ReleaseTextEncoder"
+MOTION = "AmiaomiaoH3_MiniMaxH3MotionContextClipStreamV2"
+MOTION_HELPERS = ("AmiaomiaoH3_MiniMaxH3MotionContextPreparedHoldV2",
+                  "AmiaomiaoH3_MiniMaxH3OverlapRestoreClipStreamV2")
 WIRE_LABELS = {"latent_1": "一采 latent", "draft_video": "草稿视频", "latent_2": "二采 latent", "video": "成片视频"}
 
 
@@ -85,6 +89,24 @@ def _wired(inputs, name):
 
 def _samplers(graph, nodes):
     return {nid for nid in nodes if graph[nid]["class_type"] == SAMPLER}
+
+
+def _motion_pass(graph, path, stage, config):
+    nodes = [nid for nid in path if graph[nid]["class_type"] == MOTION]
+    if not nodes:
+        return None
+    if len(nodes) != 1:
+        raise _fail("当前采样分支有多个 Motion Context V2", "无法确定要保存哪一个裁尾状态。",
+                    "每路采样只保留一个 Motion Context V2。")
+    inputs = graph[nodes[0]]["inputs"]
+    defaults = config.get("motion_passes", {}).get(stage, config)
+    mode = inputs.get("hold_mode", "inherit")
+    drop = inputs.get("geiru_drop", "inherit")
+    if mode not in ("inherit", "pinned", "masked") or drop not in ("inherit", "off", "on"):
+        raise _fail("Motion Context V2 的接续设置无法读取", "保存片段需要在提交时确定这一路的接续模式和裁尾状态。",
+                    "在 Motion Context V2 上直接选择接续模式和 Geiru Drop。")
+    return nodes[0], {"hold_mode": defaults.get("hold_mode", "pinned") if mode == "inherit" else mode,
+                      "geiru_drop": bool(defaults.get("geiru_drop")) if drop == "inherit" else drop == "on"}
 
 
 def _resolve_int_input(graph, value, depth=0):
@@ -162,7 +184,7 @@ def _recipe(graph):
         restorable = {k: v for k, v in inputs.items() if k in SNAPSHOT.get(kind, ()) and _literal(v)}
         if restorable:
             snapshots[nid] = restorable
-        if kind == PICKER:
+        if kind in PICKERS:
             inputs = {}
         elif kind == SAVER:
             inputs = {k: v for k, v in inputs.items() if k != "shot_tag"}
@@ -298,7 +320,7 @@ def continued_card(project, selection):
 
 def plan_submission(graph):
     """Return (prepared API graph, output allowlist). None means unrelated workflow."""
-    pickers = [nid for nid, node in graph.items() if node.get("class_type") == PICKER]
+    pickers = [nid for nid, node in graph.items() if node.get("class_type") in PICKERS]
     if not pickers and not any(node.get("class_type") == SAVER for node in graph.values()):
         return None
     if len(pickers) != 1:
@@ -308,6 +330,13 @@ def plan_submission(graph):
         raise _fail(f"「H3 片段选择」有 {len(pickers)} 个", "抽卡只能由一个片段选择决定跑哪一步。",
                     "只保留一个，其余删除或静音。")
     graph = copy.deepcopy(graph)
+    # Older workflow files wired these helpers directly to the picker.
+    for node in graph.values():
+        if node["class_type"] in MOTION_HELPERS:
+            inputs = node["inputs"]
+            trim = inputs.get("trim_frames")
+            if _is_link(trim) and trim[1] == 1 and graph.get(trim[0], {}).get("class_type") == MOTION:
+                inputs["link"] = [trim[0], 5]
     picker = pickers[0]
     savers = [nid for nid, node in graph.items() if node["class_type"] == SAVER]
     if len(savers) != 1:
@@ -332,6 +361,13 @@ def plan_submission(graph):
     project = str(pin.get("project_name") or "Default_Project").strip()
     stage = "single" if flow == FLOW_SINGLE else "second" if refine_id else "first" if pin.get("draft_only") else "full"
     plan = {"stage": stage}
+    motion_passes = {}
+    defaults = {"hold_mode": pin.get("hold_mode", "pinned"), "geiru_drop": pin.get("geiru_drop", False)}
+    if stage != "second":
+        motion = _motion_pass(graph, first_path, "first", defaults)
+        if motion is not None:
+            motion_id, motion_passes["first"] = motion
+            graph[motion_id]["inputs"]["defer_hold"] = False
     seed_1 = _extract_branch_seed(graph, first_path, first_samplers) if stage in ("first", "full", "single") else None
     seed_2 = None
 
@@ -367,8 +403,18 @@ def plan_submission(graph):
                         "单独跑二采时一采会被跳过，但二采分支里还有 first_pass 以外的线取自一采。",
                         "检查二采分支，去掉直接来自一采采样器或其下游的连线。")
         replay = _slice(replay, reach)
+        card = get_stage_card(project, refine_id, revision) if stage == "second" else None
+        motion = _motion_pass(replay, reach, "second", (card.get("stage_context") or {}) if card else defaults)
+        if motion is not None:
+            motion_id, motion_passes["second"] = motion
+            if motion_id in first_path:
+                raise _fail("一采和二采共用了同一个 Motion Context V2",
+                            "两路采样的锁帧位置不同，各自需要一个接续节点。",
+                            "一采和二采分别连接自己的 Motion Context V2。")
+            # Full runs execute the original branch; replay uses its own copy.
+            for branch in (graph, replay):
+                branch[motion_id]["inputs"]["defer_hold"] = True
         if stage == "second":
-            card = get_stage_card(project, refine_id, revision)
             _restore(replay, card["stage_recipe"])
             seed_2 = _extract_branch_seed(replay, set(replay.keys()), second_samplers)
             parent = stage_parent(project, card)
@@ -413,6 +459,8 @@ def plan_submission(graph):
     if stage == "full":
         sin.pop("draft_video", None)
         _closure(graph, graph)
+    if motion_passes:
+        plan["motion_passes"] = motion_passes
     graph[picker]["inputs"]["stage_plan"] = json.dumps(plan, ensure_ascii=False)
     # Removing all unneeded nodes also protects hosts that do not support partial targets.
     # Keep every original output for normal dual mode (compare, cache cleanup, etc.).
@@ -446,14 +494,14 @@ def _targets_touch_stage(prompt, targets):
     except ValueError:
         return True
     return any(
-        isinstance(prompt.get(nid), dict) and prompt[nid].get("class_type") in (PICKER, SAVER)
+        isinstance(prompt.get(nid), dict) and prompt[nid].get("class_type") in (*PICKERS, SAVER)
         for nid in reached
     )
 
 
 def route_submission(data):
     prompt = data.get("prompt")
-    if not isinstance(prompt, dict) or not any(isinstance(node, dict) and node.get("class_type") in (PICKER, SAVER)
+    if not isinstance(prompt, dict) or not any(isinstance(node, dict) and node.get("class_type") in (*PICKERS, SAVER)
                                               for node in prompt.values()):
         return data
     if not _targets_touch_stage(prompt, data.get("partial_execution_targets")):
@@ -475,7 +523,7 @@ def route_submission(data):
             message = (f"H3 抽卡：提交前检查出错\n原因：{type(exc).__name__}: {exc}\n"
                        "解决：这是插件问题，不是你的设置问题。请把控制台里的报错和工作流发给作者。")
         error_id = next((nid for nid, node in prompt.items()
-                         if isinstance(node, dict) and node.get("class_type") == PICKER), "1")
+                         if isinstance(node, dict) and node.get("class_type") in PICKERS), "1")
         error = {"class_type": ERROR, "inputs": {"message": message}}
         return {**data, "prompt": {error_id: error}, "partial_execution_targets": [error_id]}
 

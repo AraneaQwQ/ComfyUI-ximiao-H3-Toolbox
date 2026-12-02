@@ -6,12 +6,13 @@ import { SettingsPanel } from "./settings_panel.js";
 import { TwoPassSigmasPanel } from "./sigmas_panel.js";
 import { PromptPanel } from "./prompt_panel.js";
 import { ClipPickerPanel, ClipSaverPanel } from "./clip_panel.js";
-import { CLIP_PICKER_ID, CLIP_SAVER_ID, STAGE_PICKER_ID, STAGE_SAVER_ID, STAGE_FIELDS } from "./clip_state.js";
+import { CLIP_PICKER_ID, CLIP_SAVER_ID, STAGE_PICKER_ID, STAGE_PICKER_MOTION_V2_ID, STAGE_SAVER_ID, STAGE_FIELDS } from "./clip_state.js";
 
 const REF2V_NODE_ID = "AmiaomiaoH3_ReferenceToVideo";
 const SIGMAS_NODE_ID = "AmiaomiaoH3_TwoPassSigmas";
 const SIGMAS_FIELDS = ["scheduler", "first_steps", "second_steps", "extra_steps", "start_at_sigma", "end_at_sigma", "spacing"];
 const MOTION_CONTEXT_NODE_ID = "AmiaomiaoH3_MiniMaxH3MotionContextClipStream";
+const MOTION_CONTEXT_V2_NODE_ID = "AmiaomiaoH3_MiniMaxH3MotionContextClipStreamV2";
 const OVERLAP_RESTORE_NODE_ID = "AmiaomiaoH3_MiniMaxH3OverlapRestoreClipStream";
 const CONTEXT_FIELDS = ["context_length", "enable_audio_context", "audio_context_length"];
 const HUB_CHANGED = "amiaomiao-h3-refs-changed";
@@ -70,10 +71,11 @@ app.registerExtension({
         if (nodeData.name === SIGMAS_NODE_ID) return registerTwoPassSigmasNode(nodeType);
         if (nodeData.name === REF2V_NODE_ID) return registerRef2V(nodeType);
         if (nodeData.name === PROMPT_NODE_ID) return registerPromptNode(nodeType);
-        if (nodeData.name === CLIP_PICKER_ID || nodeData.name === STAGE_PICKER_ID)
-            return registerClipPicker(nodeType, nodeData.name === STAGE_PICKER_ID);
+        if ([CLIP_PICKER_ID, STAGE_PICKER_ID, STAGE_PICKER_MOTION_V2_ID].includes(nodeData.name))
+            return registerClipPicker(nodeType, nodeData.name !== CLIP_PICKER_ID, nodeData.name === STAGE_PICKER_MOTION_V2_ID);
         if (nodeData.name === CLIP_SAVER_ID || nodeData.name === STAGE_SAVER_ID) return registerClipSaver(nodeType);
-        if (nodeData.name === MOTION_CONTEXT_NODE_ID) return registerMotionContext(nodeType);
+        if ([MOTION_CONTEXT_NODE_ID, MOTION_CONTEXT_V2_NODE_ID].includes(nodeData.name))
+            return registerMotionContext(nodeType, nodeData.name === MOTION_CONTEXT_V2_NODE_ID);
         if (nodeData.name === OVERLAP_RESTORE_NODE_ID) return registerOverlapRestore(nodeType);
         if (nodeData.name !== NODE_ID) return;
         const created = nodeType.prototype.onNodeCreated;
@@ -433,25 +435,45 @@ async function fetchJson(path, options) {
 
 const PICKER_FIELDS = ["project_name", "mode", "clip_selection", "passes", ...CONTEXT_FIELDS];
 
-function registerMotionContext(nodeType) {
-    // Only hide local settings for this connection; their saved values are the fallback on disconnect.
+function stagePickerFeeds(node, linkId, seen = new Set()) {
+    const graph = node.graph;
+    const link = graph?.getLink?.(linkId) ?? graph?.links?.[linkId];
+    const source = link && graph.getNodeById(link.origin_id);
+    if (!source || seen.has(source)) return false;
+    if ([STAGE_PICKER_ID, STAGE_PICKER_MOTION_V2_ID].includes(source.type)) return source.mode === 0;
+    seen.add(source);
+    if (source.type === "GetNode" && source.mode === 0) {
+        const setter = source.findSetter?.(graph) ?? graph._nodes?.find(candidate =>
+            candidate.type === "SetNode" && candidate.widgets?.[0]?.value === source.widgets?.[0]?.value);
+        return setter ? stagePickerFeeds(setter, setter.inputs?.[link.origin_slot]?.link, seen) : false;
+    }
+    if (source.type === "Reroute") return stagePickerFeeds(source, source.inputs?.[0]?.link, seen);
+    return false;
+}
+
+function registerMotionContext(nodeType, motionV2) {
+    // Keep saved values so standalone nodes and old workflows can still use the local settings.
     const sync = node => {
-        const linked = node.inputs?.some(input => input.name === "link" && input.link != null);
+        const linkId = node.inputs?.find(input => input.name === "link")?.link;
+        const linked = linkId != null;
+        const autoHold = motionV2 && linked && stagePickerFeeds(node, linkId);
         for (const widget of node.widgets || []) {
-            if (CONTEXT_FIELDS.includes(widget.name)) widget.options = { ...widget.options, hidden: !!linked };
+            if (CONTEXT_FIELDS.includes(widget.name)) widget.options.hidden = linked;
+            if (motionV2 && widget.name === "defer_hold") widget.options.hidden = autoHold;
         }
         node.setDirtyCanvas?.(true, true);
     };
     const configure = nodeType.prototype.onConfigure;
     nodeType.prototype.onConfigure = function () {
         const result = configure?.apply(this, arguments);
-        sync(this);
+        queueMicrotask(() => sync(this));
         return result;
     };
     const connections = nodeType.prototype.onConnectionsChange;
-    nodeType.prototype.onConnectionsChange = function () {
+    nodeType.prototype.onConnectionsChange = function (kind, index) {
         const result = connections?.apply(this, arguments);
-        if (arguments[0] === 1 && this.inputs?.[arguments[1]]?.name === "link") sync(this);
+        if (kind === 1 && this.inputs?.[index]?.name === "link")
+            queueMicrotask(() => sync(this));
         return result;
     };
 }
@@ -473,13 +495,13 @@ function registerOverlapRestore(nodeType) {
     };
 }
 
-function registerClipPicker(nodeType, stageWorkflow) {
+function registerClipPicker(nodeType, stageWorkflow, motionV2) {
     nodeType.prototype.setSizeForImage = function () {};
     const created = nodeType.prototype.onNodeCreated;
     nodeType.prototype.onNodeCreated = function () {
         const result = created?.apply(this, arguments);
         const widgets = new Map();
-        for (const name of [...PICKER_FIELDS, ...(stageWorkflow ? STAGE_FIELDS : [])]) {
+        for (const name of [...PICKER_FIELDS, ...(stageWorkflow ? STAGE_FIELDS : []), ...(motionV2 ? ["hold_mode", "geiru_drop"] : [])]) {
             const widget = this.widgets?.find(item => item.name === name);
             if (!widget && CONTEXT_FIELDS.includes(name)) continue;
             if (!widget) return result;

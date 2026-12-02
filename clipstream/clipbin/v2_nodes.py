@@ -298,6 +298,8 @@ class H3ClipSaverV2(io.ComfyNode):
 
 
 class H3ClipStagePicker(H3ClipPickerV2):
+    supports_motion_v2 = False
+
     @classmethod
     def define_schema(cls):
         schema = super().define_schema()
@@ -323,6 +325,11 @@ class H3ClipStagePicker(H3ClipPickerV2):
         project = (project_name or "Default_Project").strip()
         if plan["stage"] == "second":
             card = get_stage_card(project, plan["clip_id"], plan["revision"])
+            context = card.get("stage_context") or normalize_context()
+            if not cls.supports_motion_v2 and (context.get("hold_mode") == "masked" or context.get("geiru_drop")
+                    or any(p.get("hold_mode") == "masked" or p.get("geiru_drop")
+                           for p in context.get("motion_passes", {}).values())):
+                raise ValueError("这张卡使用了 Motion Context V2，请用 V2 工作流补二采。")
             parent = stage_parent(project, card)
             if plan.get("second_size"):
                 check_second_size(parent, plan["second_size"])
@@ -333,7 +340,6 @@ class H3ClipStagePicker(H3ClipPickerV2):
             latent = data["variants"]["一采"]["latent"]
             if latent is None:
                 raise ValueError("这张卡的一采 latent 不可用。")
-            context = card.get("stage_context") or normalize_context()
             status = f"仅跑二采 · {shot_label(card)}"
             link = make_link(project, MODE_CONTINUE if parent else MODE_NEW, parent, status, FLOW_DUAL, context)
             link["stage_plan"] = plan
@@ -346,6 +352,35 @@ class H3ClipStagePicker(H3ClipPickerV2):
         a, b, link, tail = result.args
         link["stage_plan"] = plan
         return io.NodeOutput(a, b, link, tail, None, ui=result.ui)
+
+
+class H3ClipStagePickerMotionV2(H3ClipStagePicker):
+    supports_motion_v2 = True
+
+    @classmethod
+    def define_schema(cls):
+        schema = super().define_schema()
+        schema.node_id = "MiniMaxClipStagePickerMotionV2"
+        schema.display_name = "H3 片段选择 · Motion Context V2"
+        schema.inputs.extend([
+            io.Combo.Input("hold_mode", options=["pinned", "masked"], default="pinned", optional=True,
+                           display_name="接续模式"),
+            io.Boolean.Input("geiru_drop", default=False, optional=True, display_name="导出时裁掉末尾 17 帧",
+                             tooltip="仅裁当前片段。下一段读取父卡保存的裁尾状态；已导出的旧卡不会被改写。"),
+        ])
+        return schema
+
+    @classmethod
+    def execute(cls, hold_mode="pinned", geiru_drop=False, **kwargs):
+        result = super().execute(**kwargs)
+        link = result.args[2]
+        if link["stage_plan"]["stage"] != "second":
+            link["context"].update(hold_mode=hold_mode, geiru_drop=bool(geiru_drop))
+        if link["stage_plan"].get("motion_passes"):
+            link["context"] = {**link["context"], "motion_passes": {
+                **link["context"].get("motion_passes", {}), **link["stage_plan"]["motion_passes"],
+            }}
+        return result
 
 
 class H3ClipStageSaver(H3ClipSaverV2):
@@ -364,4 +399,4 @@ class H3ClipStageSaver(H3ClipSaverV2):
 
 
 NODE_LIST = [H3ClipPickerV2, H3ClipSaverV2]
-STAGE_NODES = [H3ClipStagePicker, H3ClipStageSaver, ClipStageError]
+STAGE_NODES = [H3ClipStagePicker, H3ClipStagePickerMotionV2, H3ClipStageSaver, ClipStageError]

@@ -2,6 +2,7 @@
 export const CLIP_PICKER_ID = "AmiaomiaoH3_MiniMaxClipPickerV2";
 export const CLIP_SAVER_ID = "AmiaomiaoH3_MiniMaxClipSaverV2";
 export const STAGE_PICKER_ID = "AmiaomiaoH3_MiniMaxClipStagePicker";
+export const STAGE_PICKER_MOTION_V2_ID = "AmiaomiaoH3_MiniMaxClipStagePickerMotionV2";
 export const STAGE_SAVER_ID = "AmiaomiaoH3_MiniMaxClipStageSaver";
 export const STAGE_FIELDS = ["draft_only", "refine_clip", "refine_revision", "stage_plan"];
 export const MODE_CONTINUE = "接续前段";

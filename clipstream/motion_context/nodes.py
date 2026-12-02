@@ -357,6 +357,18 @@ class MiniMaxH3MotionContext(io.ComfyNode):
               audio_context_length=18, context_frames=None,
               context_latent=None, audio_vae=None, context_audio=None,
               enable_audio_context=True, link=None):
+        if link and (link.get("parent_geiru_drop")
+                     or any(p.get("geiru_drop") for p in link.get("parent_motion_passes", {}).values())):
+            raise ValueError("上一段已开启 Geiru Drop；请用 Motion Context V2 接续，避免接点错位。")
+        return cls._condition(conditioning, vae, latent, context_length,
+                              audio_context_length, context_frames, context_latent,
+                              audio_vae, context_audio, enable_audio_context, link)
+
+    @classmethod
+    def _condition(cls, conditioning, vae, latent, context_length,
+                   audio_context_length=18, context_frames=None,
+                   context_latent=None, audio_vae=None, context_audio=None,
+                   enable_audio_context=True, link=None, masked=False):
         context_length, audio_context_length, enable_audio_context = _settings_from_link(
             link, context_length, audio_context_length, enable_audio_context)
         if context_latent is None and context_frames is None:
@@ -619,7 +631,7 @@ class MiniMaxH3MotionContext(io.ComfyNode):
                     dropped.append(p)
                     continue
                 kept.append(dict(kf))
-            d["minimax_keyframes"] = kept + keyframes + tail_kfs
+            d["minimax_keyframes"] = kept if masked else kept + keyframes + tail_kfs
             out.append([emb, d])
         if dropped:
             _LOG.warning(
