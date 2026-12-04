@@ -229,18 +229,24 @@
 .ahr-section-head > .ahr-icon-btn.is-danger:hover:not(:disabled) { background: var(--ahr-danger); border-color: var(--ahr-danger); color: #fff; }
 .ahr-clear-confirm {
     display: inline-flex;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
-    height: 32px;
-    padding: 0 3px 0 10px;
+    gap: 4px 6px;
+    min-width: 0;
+    max-width: 100%;
+    height: auto;
+    min-height: 32px;
+    padding: 2px 3px 2px 10px;
     border: 1px solid rgba(239, 107, 107, 0.55);
     border-radius: 7px;
     background: rgba(239, 107, 107, 0.1);
     font-size: 12px;
-    white-space: nowrap;
+    white-space: normal;
 }
-.ahr-clear-text { color: #ffb4b4; font-weight: 600; }
-.ahr-clear-confirm .ahr-btn { height: 26px; min-height: 26px; padding: 0 9px; }
+.ahr-clear-text { min-width: 0; color: #ffb4b4; font-weight: 600; overflow-wrap: anywhere; }
+/* Clip cards use .ahc-btn; both button families stay compact so the frame never clips them. */
+.ahr .ahr-clear-confirm:not(.ahr-project-choice) :is(.ahr-btn, .ahc-btn) { flex: none; height: auto; min-height: 26px; padding: 0 9px; line-height: 1.25; }
 .ahr-project-choice { display: flex; height: auto; min-height: 32px; padding: 4px 8px; flex-wrap: wrap; white-space: normal; }
 .ahr-project-choice .ahr-clear-text { overflow-wrap: anywhere; }
 .ahr-btn.is-danger-solid { background: var(--ahr-danger); border-color: var(--ahr-danger); color: #fff; }
@@ -3321,8 +3327,11 @@ button.ahl-thumb:hover {
     right: 7px;
     z-index: 4;
     display: inline-flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     align-items: center;
     gap: 3px;
+    max-width: calc(100% - 14px);
     padding: 3px;
     border-radius: 9px;
     background-color: rgba(12, 16, 24, 0.90);
@@ -3357,6 +3366,7 @@ button.ahl-thumb:hover {
     transition: border-color 110ms ease, color 110ms ease;
 }
 .ahc-picker .ahc-tbtn .pi { font-size: 11px; }
+.ahc-picker .ahc-tbtn { flex: none; white-space: nowrap; }
 .ahc-picker .ahc-tbtn:hover:not(:disabled) { border-color: rgba(255, 255, 255, 0.34); color: #fff; }
 .ahc-picker .ahc-tbtn.is-locked { color: #fcd34d; }
 .ahc-picker .ahc-tbtn.is-danger:hover:not(:disabled) { border-color: rgba(248, 113, 113, 0.65); color: #fca5a5; }

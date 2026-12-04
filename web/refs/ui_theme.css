@@ -108,6 +108,10 @@ html[data-amiaomiao-h3-large-buttons] .ahr.ahr-hub .ahr-strip-item .ahr-icon-btn
 html[data-amiaomiao-h3-large-buttons] .ahr.ahr-hub .ahr-strip-item .ahr-icon-btn.ahr-strip-delete .pi { font-size: 11px; }
 html[data-amiaomiao-h3-large-buttons] .ahr.ahr-hub .ahr-strip-confirm .ahr-btn { min-height: 24px; height: 24px; padding: 0 7px; font-size: calc(11.5px * var(--h3-font-scale, 1)); }
 html[data-amiaomiao-h3-large-buttons] .ahr.ahr-hub .ahr-strip-confirm .ahr-btn .pi { font-size: 10.5px; }
+/* Inline delete/clear confirms sit in toolbars; keep their buttons inside the frame in large mode. */
+html[data-amiaomiao-h3-large-buttons] .ahr .ahr-clear-confirm:not(.ahr-project-choice) { min-height: 36px; }
+html[data-amiaomiao-h3-large-buttons] .ahr .ahr-clear-confirm:not(.ahr-project-choice) :is(.ahr-btn, .ahc-btn) { height: auto; min-height: 30px; padding: 0 10px; font-size: calc(13px * var(--h3-font-scale, 1)); }
+html[data-amiaomiao-h3-large-buttons] .ahr .ahr-clear-confirm:not(.ahr-project-choice) :is(.ahr-btn, .ahc-btn) .pi { font-size: 12.5px; }
 html[data-amiaomiao-h3-large-buttons] .ahr.ahr-hub .ahr-btn.hub-strip-toggle { min-height: 28px; height: 28px; font-size: calc(12.5px * var(--h3-font-scale, 1)); }
 html[data-amiaomiao-h3-large-buttons] .ahr .ahr-density { flex: none; }
 html[data-amiaomiao-h3-large-buttons] .amiao-h3ref-act { min-height: 36px; }

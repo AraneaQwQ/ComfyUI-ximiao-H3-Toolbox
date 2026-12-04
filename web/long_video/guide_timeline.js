@@ -50,7 +50,7 @@ try {
     // The deck/card styling is the picker's; only the timeline and the editor shell
     // are new. Loading the picker sheet is what makes the two panels one family.
     const sheets = [
-        ["amiaomiao-h3-refs-style", "../refs/refs.css"],
+        ["amiaomiao-h3-refs-style", "../refs/refs.css?v=20261204a"],
         ["amiaomiao-amiao-h3lvm-styles", "./h3lvm_picker.css"],
         ["amiaomiao-amiao-h3guide-styles", "./guide_timeline.css"],
         ["amiaomiao-amiao-h3guide-workbench-styles", "./guide_workbench.css"],
