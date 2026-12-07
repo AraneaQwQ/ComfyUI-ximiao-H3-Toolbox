@@ -891,7 +891,9 @@
         {
           "name": "视频时长（秒）",
           "type": "FLOAT",
-          "links": []
+          "links": [
+            24
+          ]
         }
       ],
       "properties": {
@@ -1266,7 +1268,7 @@
           "widget": {
             "name": "length_seconds"
           },
-          "link": null
+          "link": 24
         }
       ],
       "outputs": [
@@ -1290,7 +1292,7 @@
       },
       "widgets_values": [
         "{\"schema_version\":1,\"fps\":24,\"guides\":[],\"keyframe_release\":{\"enabled\":false,\"threshold\":0.182},\"resolved_frame_count\":73,\"view_state\":{\"selected_id\":null,\"active_tab\":\"image\",\"zoom\":1,\"scroll\":0,\"strip_open\":true,\"lane_heights\":{\"image\":420,\"audio\":260},\"strip_marker_side\":98,\"strip_density\":\"large\"}}",
-        0,
+        3,
         false
       ],
       "widgets_values_named": {
@@ -2224,6 +2226,14 @@
       33,
       3,
       "VAE"
+    ],
+    [
+      24,
+      14,
+      4,
+      33,
+      4,
+      "FLOAT"
     ],
     [
       25,
