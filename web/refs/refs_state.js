@@ -163,7 +163,7 @@ export function assignLabels(doc) {
             audioDisplay: card.use_audio ? `Video Audio ${slot + 1}` : null });
     });
     doc.audios.filter(c => !c.skip).forEach((card, slot) => labels.set(card.id, {
-        label: `<Audio ${++audio}>`, slot, port: `ref_audio_${slot}`, display: `Audio ${slot + 1}` }));
+        label: `<Audio ${++audio}>`, slot, port: `ref_audio_${slot}`, display: `Audio ${audio}` }));
     return labels;
 }
 
@@ -177,7 +177,7 @@ export function manifestText(doc) {
             const name = card.name || KIND_NAMES[kind] + (info.slot + 1);
             const purpose = PURPOSES[kind].find(([value]) => value && value === card.purpose)?.[1];
             const parts = [purpose, clean(card.note, 400)].filter(Boolean).map(part => part.replace(/。$/, ""));
-            if (info.audioLabel) lines.push(`${info.audioLabel} ${name}的 Video Audio（${info.label} 的原音轨）。`);
+            if (info.audioPort) parts.push("携带原声，可用本视频标签描述声音");
             lines.push(`${info.label} ${name}${parts.length ? "：" + parts.join("。") : ""}。`);
         }
     }

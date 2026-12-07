@@ -589,10 +589,9 @@ export class RefHubPanel {
         const tracks = soundtrackLabels(this.doc);
         if (!tracks.length) return null;
         const box = el("div", "hub-notice-box");
-        const head = el("strong", "", `编号联动 · 视频原声占 ${tracks.length} 路`);
-        const lines = tracks.map(t => `${t.video} → ${t.display}`).join("、");
-        const nextNum = tracks.length + 1;
-        box.append(head, el("p", "", `${lines}；本页启用音频自动从 Audio ${nextNum} 起编。`));
+        const head = el("strong", "", "视频原声由 Ref2VA 配对");
+        const lines = tracks.map(t => t.video).join("、");
+        box.append(head, el("p", "", `${lines} 携带原声，可用视频标签描述声音。本页显示的是独立音频在原生顺序中的编号。`));
         return box;
     }
 
@@ -2107,7 +2106,7 @@ export class RefHubPanel {
                             const act = splitCards(this.doc, "audio").active.filter(item => item.id !== card.id);
                             const tIdx = act.findIndex(item => item.id === hit.dataset.cardId);
                             const pos = tIdx < 0 ? act.length + 1 : tIdx + (after ? 2 : 1);
-                            hit.setAttribute("data-drop-hint", `→ Audio ${pos}`);
+                            hit.setAttribute("data-drop-hint", `→ Audio ${pos + soundtrackLabels(this.doc).length}`);
                         } else {
                             hit.setAttribute("data-drop-hint", "→ 停用区");
                         }
@@ -2375,8 +2374,6 @@ export class RefHubPanel {
 
         const info = this.labels.get(card.id);
         const idxInAct = card.skip ? -1 : activeCards.findIndex(item => item.id === card.id);
-        const shiftedPrompt = info && info.label !== `<Audio ${info.slot + 1}>`;
-
         // Row 1: Grip + Play + Audio Badge + Name + Purpose + Actions
         const r1 = el("div", "hub-aud-r1");
         const grip = el("div", "hub-row-grip hub-aud-grip", "⋮⋮");
@@ -2387,7 +2384,6 @@ export class RefHubPanel {
 
         const badge = el("span", `hub-aud-badge${info ? "" : " is-off"}`);
         badge.append(el("span", "", info ? info.display : "停用"));
-        if (shiftedPrompt) badge.append(el("span", "hub-aud-badge-sub", `→ ${info.label}`));
         badge.title = info ? `文件：${card.filename}\n接入 ${info.port}，提示词写 ${info.label}` : `文件：${card.filename}\n已停用`;
 
         const name = el("input", "ahr-name hub-img-name");
@@ -2954,15 +2950,11 @@ export class RefHubPanel {
             this.save(true);
         });
         audioToggle.append(audioCheck, el("span", "hub-switch"), el("span", "", silent && !card.use_audio ? "无音轨" : "携带原声"));
-        if (card.use_audio) {
-            const tag = silent ? "静音" : (labelInfo?.audioLabel ? labelInfo.audioLabel.replace(/[<>]/g, "") : "");
-            if (tag) audioToggle.append(el("code", "hub-vid-audio-tag", tag));
-        }
         audioToggle.title = silent
-            ? (card.use_audio ? "这段视频没有音轨，开启只会送入静音" : "这段视频没有音轨")
+            ? (card.use_audio ? "这段视频没有可用音轨，请关闭「携带原声」或重新选择视频" : "这段视频没有音轨")
             : (card.use_audio
-                ? `已携带视频原声（${labelInfo?.audioDisplay || "Video Audio"}，提示词写 ${labelInfo?.audioLabel || "<Audio>"}）`
-                : "开启后携带视频原声，将占用一个 Audio 编号");
+                ? `原声与视频一同送入 Ref2VA 自动编码${labelInfo ? `；可用 ${labelInfo.label} 描述声音` : ""}`
+                : "开启后，原声与对应视频一同送入 Ref2VA");
         ctrl.append(audioToggle);
 
         const acts = el("div", "hub-row-acts hub-vid-acts");

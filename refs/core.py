@@ -288,7 +288,8 @@ def assign_labels(doc):
     Each row: {"kind", "card", "slot", "port", "label", "audio_port", "audio_label"}.
     port is the native MiniMaxH3ReferenceToVideo input the card feeds (ref_image_N,
     ref_video_N, ref_audio_N; a soundtrack feeds ref_video_audio_N paired with ref_video_N).
-    label is what the prompt calls it: soundtracks and standalone audio share <Audio j>.
+    audio_label mirrors the native tokenizer for checking existing prompt tags.
+    The soundtrack input is selected by its paired port, regardless of the prompt.
     """
     rows = []
     images = [card for card in doc["images"] if not card["skip"]]
@@ -324,8 +325,8 @@ def manifest_text(rows):
         name = card["name"] or KIND_NAMES[row["kind"]] + str(row["slot"] + 1)
         purpose = PURPOSE_LABELS[row["kind"]].get(card["purpose"], "") if card["purpose"] else ""
         parts = [part.rstrip("。") for part in (purpose, card["note"]) if part]
-        if row["audio_label"]:
-            lines.append(f"{row['audio_label']} {name}的 Video Audio（{row['label']} 的原音轨）。")
+        if row["audio_port"]:
+            parts.append("携带原声，可用本视频标签描述声音")
         lines.append(f"{row['label']} {name}" + ("：" + "。".join(parts) if parts else "") + "。")
     return "\n".join(lines)
 

@@ -41,12 +41,6 @@ def _helpers():
     return ref_nodes, segment_store, uploaded_video_store, video_decode, ref_media
 
 
-def _silent(frames):
-    import torch
-    seconds = max(frames, 1) / 24.0
-    return {"waveform": torch.zeros(1, 1, max(1, int(seconds * 44100))), "sample_rate": 44100}
-
-
 def _check_key(card, record, label):
     if card["key"] and card["key"] not in library_keys(card["source"], record):
         raise ValueError(
@@ -79,7 +73,7 @@ def _load_video(card, label="视频"):
             raise ValueError(f"{label}：裁切片段库「{card['project']}」里没有编号 {card['segment_id']} 的片段，请重新选择。")
         _check_key(card, record, label)
         video, audio, _meta = segment_store.load_segment(card["project"], card["segment_id"])
-    return video, audio if audio is not None else _silent(int(video.shape[0]))
+    return video, audio
 
 
 def _video_stamp(card):
@@ -127,6 +121,10 @@ def build_bundle(doc, target_megapixels=0.25, resampling_method="Lanczos", upsca
                             "seconds": round(audio["waveform"].shape[-1] / audio["sample_rate"], 3)})
         else:
             video, audio = _load_video(card, row["label"][1:-1])
+            if card["use_audio"] and (audio is None or audio["waveform"].shape[-1] == 0):
+                raise ValueError(
+                    f"{row['label']}「{card['name'] or '视频参考'}」已开启「携带原声」，但没有读到可用音轨。"
+                    "请重新选择有声视频，或关闭「携带原声」。")
             videos.append({"frames": video, "audio": audio if card["use_audio"] else None})
             summary.append({"id": card["id"], "label": row["label"], "audio_label": row["audio_label"],
                             "frames": int(video.shape[0]), "size": [int(video.shape[2]), int(video.shape[1])]})
@@ -306,6 +304,11 @@ class H3ReferenceToVideo(io.ComfyNode):
             length = settings["length"]
             follow_reference, pad_reference = settings["follow_reference"], settings["pad_reference"]
         inputs = bundle_inputs(refs, pad_videos=bool(pad_reference))
+        if inputs["ref_video_audios"] and (vae is None or audio_vae is None):
+            missing = "、".join(name for name, value in (("vae（视频 VAE）", vae),
+                                                         ("audio_vae（音频 VAE）", audio_vae))
+                               if value is None)
+            raise ValueError(f"要编码参考视频原声，请在「H3 参考生成视频（素材包）」接入 {missing}。")
         videos = (refs or {}).get("videos") or []
         first = int(videos[0]["frames"].shape[0]) if videos else 0
         length, frames_cap = plan_length(bool(follow_reference), length, first)
