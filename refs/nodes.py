@@ -378,10 +378,12 @@ class H3GenerationSettings(io.ComfyNode):
                              ui={"h3_settings": [ui]})
 
 
-class H3GenerationSettingsSingle(H3GenerationSettings):
+# Register as a peer: ComfyUI caches output metadata on the node class, and a
+# subclass would inherit the dual node's cached RETURN_TYPES once it is loaded.
+class H3GenerationSettingsSingle(io.ComfyNode):
     @classmethod
     def define_schema(cls):
-        schema = super().define_schema()
+        schema = H3GenerationSettings.define_schema()
         schema.node_id = SINGLE_SETTINGS_NODE_ID
         schema.display_name = "H3 生成设置（单采）"
         schema.description = "为单采设定视频时长、参考视频与成片画幅。接入「H3 参考生成视频」的一采。"
@@ -397,8 +399,8 @@ class H3GenerationSettingsSingle(H3GenerationSettings):
     @classmethod
     def execute(cls, seconds, follow_reference, ratio, orientation, megapixels,
                 pad_reference=True, custom_width=1344, custom_height=768, refs=None):
-        result = super().execute(seconds, follow_reference, ratio, orientation, megapixels,
-                                 1.0, pad_reference, custom_width, custom_height, refs)
+        result = H3GenerationSettings.execute(seconds, follow_reference, ratio, orientation, megapixels,
+                                              1.0, pad_reference, custom_width, custom_height, refs)
         settings, width, height, _, _, length, duration = result.result
         ui = result.ui["h3_settings"][0]
         return io.NodeOutput({**settings, "single_pass": True}, width, height, length, duration,
