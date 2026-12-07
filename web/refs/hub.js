@@ -38,7 +38,7 @@ if (!document.getElementById("amiaomiao-h3-refs-style")) {
     const link = document.createElement("link");
     link.id = "amiaomiao-h3-refs-style";
     link.rel = "stylesheet";
-    link.href = new URL("./refs.css?v=20261207-single-settings", import.meta.url).href;
+    link.href = new URL("./refs.css?v=20261207c", import.meta.url).href;
     document.head.append(link);
 }
 

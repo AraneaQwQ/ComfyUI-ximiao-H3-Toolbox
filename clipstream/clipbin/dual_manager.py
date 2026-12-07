@@ -327,6 +327,8 @@ def save_stage_asset(project_name, *, plan, context, workflow_mode, **kwargs):
             card["seed"] = plan["seed"]
         if isinstance(plan.get("seeds"), dict) and plan["seeds"]:
             card["seeds"] = dict(plan["seeds"])
+        if isinstance(plan.get("gen_meta"), dict) and plan["gen_meta"]:
+            card["gen_meta"] = dict(plan["gen_meta"])
         final = os.path.join(project_dir, meta.clip_id)
         rerun = bool(old and old["variants"].get("二采", {}).get("has_latent"))
         if old:
@@ -355,6 +357,13 @@ def save_stage_asset(project_name, *, plan, context, workflow_mode, **kwargs):
                 card["seeds"] = merged_seeds
             if card.get("seed") is None and plan.get("seed") is not None:
                 card["seed"] = plan["seed"]
+            merged_meta = {}
+            if isinstance(old.get("gen_meta"), dict):
+                merged_meta.update(old["gen_meta"])
+            if isinstance(plan.get("gen_meta"), dict):
+                merged_meta.update(plan["gen_meta"])
+            if merged_meta:
+                card["gen_meta"] = merged_meta
             # Top-level media fields may have been cached by an earlier index rebuild.
             for key in ("video_file", "has_video", "associated_video_path"):
                 card.pop(key, None)

@@ -32,8 +32,8 @@ import {
 
 try {
     const sheets = [
-        ["amiaomiao-h3-refs-style", "../refs/refs.css?v=20261204a"],
-        ["amiaomiao-h3-ui-theme-style", "../refs/ui_theme.css?v=20261204a"],
+        ["amiaomiao-h3-refs-style", "../refs/refs.css?v=20261207c"],
+        ["amiaomiao-h3-ui-theme-style", "../refs/ui_theme.css?v=20261207a"],
         ["amiaomiao-amiao-h3ref-styles", "./ref_loader.css?v=20261127y"],
     ];
     for (const [styleId, path] of sheets) {

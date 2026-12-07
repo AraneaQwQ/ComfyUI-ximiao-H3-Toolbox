@@ -814,7 +814,7 @@ function createCompareView(node) {
 
 try {
     for (const [id, path] of [
-        ["amiaomiao-h3-refs-style", "../refs/refs.css?v=20261204a"],
+        ["amiaomiao-h3-refs-style", "../refs/refs.css?v=20261207c"],
         ["amiaomiao-h3-videocompare-styles", "./video_compare.css"],
     ]) {
         if (document.getElementById(id)) continue;

@@ -107,13 +107,93 @@ function seedInfoOf(clip) {
     const s1 = formatSeedVal(seeds?.[PASS_ONE]);
     const s2 = formatSeedVal(seeds?.[PASS_TWO]);
     if (s1 && s2 && s1 !== s2) {
-        return { display: `一采 ${s1} · 二采 ${s2}`, copyText: s1 };
+        return { display: `一采 ${s1} · 二采 ${s2}`, copyText: s1, byPass: { [PASS_ONE]: s1, [PASS_TWO]: s2 } };
     }
     const primary = formatSeedVal(clip?.seed) || s1 || s2;
     if (primary) {
-        return { display: primary, copyText: primary };
+        return { display: primary, copyText: primary, byPass: { [PASS_ONE]: s1 || primary, [PASS_TWO]: s2 || primary } };
     }
-    return { display: "", copyText: "" };
+    return { display: "", copyText: "", byPass: {} };
+}
+function shortAssetName(raw) {
+    const base = String(raw || "").replace(/\\/g, "/").split("/").pop() || "";
+    return base.replace(/\.(safetensors|ckpt|gguf|pt|pth|bin)$/i, "");
+}
+function normalizeGenMeta(clip) {
+    const raw = clip?.gen_meta;
+    if (!raw || typeof raw !== "object") return { passes: {}, keys: [], same: true, models: [], loras: [], params: [] };
+    const passes = {};
+    for (const k of [PASS_ONE, PASS_TWO]) {
+        const p = raw[k];
+        if (p && typeof p === "object" && (p.model || (Array.isArray(p.loras) && p.loras.length)
+                || p.steps !== undefined || p.cfg !== undefined || p.sampler || p.scheduler)) {
+            passes[k] = p;
+        }
+    }
+    const keys = Object.keys(passes);
+    const hasBoth = Boolean(passes[PASS_ONE] && passes[PASS_TWO]);
+    const same = keys.length <= 1 || JSON.stringify(passes[PASS_ONE]) === JSON.stringify(passes[PASS_TWO]);
+
+    // Merge models across passes
+    const m1 = passes[PASS_ONE]?.model || "";
+    const m2 = passes[PASS_TWO]?.model || "";
+    const models = [];
+    if (m1 && m2 && m1 !== m2) {
+        models.push({ stage: PASS_ONE, name: m1 }, { stage: PASS_TWO, name: m2 });
+    } else if (m1 || m2) {
+        models.push({ stage: "", name: m2 || m1 });
+    }
+
+    // Merge LoRAs across both passes (preserve order, tag which pass(es) & weight(s) used)
+    const loraMap = new Map();
+    const loras = [];
+    const addPassLoras = (passKey, list) => {
+        if (!Array.isArray(list)) return;
+        for (const item of list) {
+            if (!item?.name) continue;
+            const st = typeof item.strength === "number" ? item.strength : Number(item.strength);
+            const strength = Number.isFinite(st) ? st : 1.0;
+            let entry = loraMap.get(item.name);
+            if (!entry) {
+                entry = { name: item.name, s1: null, s2: null };
+                loraMap.set(item.name, entry);
+                loras.push(entry);
+            }
+            if (passKey === PASS_ONE) entry.s1 = strength;
+            else entry.s2 = strength;
+        }
+    };
+    addPassLoras(PASS_ONE, passes[PASS_ONE]?.loras);
+    addPassLoras(PASS_TWO, passes[PASS_TWO]?.loras);
+
+    // Merge sampler params across passes
+    const mergeParam = (label, field, unit = "") => {
+        const v1 = passes[PASS_ONE]?.[field];
+        const v2 = passes[PASS_TWO]?.[field];
+        const has1 = v1 !== undefined && v1 !== null && v1 !== "";
+        const has2 = v2 !== undefined && v2 !== null && v2 !== "";
+        if (!has1 && !has2) return null;
+        if (has1 && has2 && String(v1) !== String(v2)) {
+            return { label, value: `${v1} / ${v2}`, title: `一采 ${v1}${unit} · 二采 ${v2}${unit}` };
+        }
+        const v = String(has2 ? v2 : v1);
+        return { label, value: v, title: `${label}：${v}${unit}` };
+    };
+    const params = [
+        mergeParam("步数", "steps", " 步"),
+        mergeParam("CFG", "cfg"),
+        mergeParam("采样器", "sampler"),
+        mergeParam("调度器", "scheduler"),
+    ].filter(Boolean);
+
+    return { passes, keys, hasBoth, same, models, loras, params };
+}
+function shortClipId(clipId) {
+    const s = String(clipId || "");
+    if (s.length <= 18) return s;
+    const parts = s.split("_");
+    const tail = parts[parts.length - 1];
+    return tail && tail.length <= 12 ? `…${tail}` : `…${s.slice(-10)}`;
 }
 function makeCopyButton(label, getText, timers) {
     const btn = el("button", "ahc-copy-btn");
@@ -1414,7 +1494,29 @@ export class ClipPickerPanel {
         close.title = "关闭";
         close.setAttribute("aria-label", "关闭");
         close.append(icon("times"));
-        head.append(badge, el("h2", "ahl-title", shotLabel(clip)), el("span", "ahl-count", this.project), close);
+        const copyTimers = new Set();
+        const headMeta = el("div", "ahc-head-meta");
+        const createdText = fullTime(clip.created_at);
+        if (createdText) headMeta.append(el("span", "ahc-head-time", createdText));
+        if (clip.clip_id) {
+            const idChip = el("button", "ahc-id-chip", `ID: ${shortClipId(clip.clip_id)}`);
+            idChip.type = "button";
+            idChip.title = `点击复制片段 ID：${clip.clip_id}`;
+            let idReset = null;
+            idChip.addEventListener("click", async () => {
+                if (!(await copyTextToClipboard(clip.clip_id))) return;
+                clearTimeout(idReset);
+                idChip.classList.add("is-copied");
+                idChip.textContent = "ID 已复制";
+                idReset = setTimeout(() => {
+                    idChip.classList.remove("is-copied");
+                    idChip.textContent = `ID: ${shortClipId(clip.clip_id)}`;
+                }, 1400);
+                copyTimers.add(idReset);
+            });
+            headMeta.append(idChip);
+        }
+        head.append(badge, el("h2", "ahl-title", shotLabel(clip)), el("span", "ahl-count", this.project), headMeta, close);
         const body = el("div", "ahc-detail");
         const stage = el("div", "ahc-stage");
         const have = variantsOf(clip);
@@ -1422,9 +1524,13 @@ export class ClipPickerPanel {
         const player = el("video", "ahc-player");
         player.controls = true;
         player.playsInline = true;
+        let activePass = available[0] || PASS_TWO;
+        let onStagePassChange = null;
         const show = variant => {
+            if (variant) activePass = variant;
             const src = variant ? this.videoUrl(clip, variant) : this.bestVideo(clip);
             if (src) { player.src = src; player.play().catch(() => {}); }
+            onStagePassChange?.(activePass);
         };
         if (available.length > 1) {
             const seg = el("div", "ahl-seg");
@@ -1449,46 +1555,253 @@ export class ClipPickerPanel {
             else still.append(icon("image"));
             stage.append(still);
         }
+
         const info = el("aside", "ahc-info");
-        const copyTimers = new Set();
-        const facts = el("dl", "ahl-facts");
-        const fact = (label, value) => {
-            const row = el("div", "ahl-fact");
-            row.append(el("dt", "", label), el("dd", "", value));
-            facts.append(row);
-        };
-        for (const name of [PASS_ONE, PASS_TWO]) {
-            if (have[name] === undefined) continue;
-            const v = clip.variants?.[name] || clip;
-            fact(name, [have[name] ? `${have[name].toFixed(2)} 秒` : "", v.frames ? `${v.frames} 帧` : ""].filter(Boolean).join(" · ") || "—");
-        }
-        const res = resolutionOf(clip);
-        if (res) fact("分辨率", res);
-        fact("接自", parentLabel(clip, this.cards) || "全新段落");
-        fact("生成时间", fullTime(clip.created_at) || "—");
-        fact("片段 ID", clip.clip_id);
-
         const seedInfo = seedInfoOf(clip);
-        const seedRow = el("div", "ahl-fact is-wide");
-        const seedHead = el("dt", "ahc-fact-head");
-        seedHead.append(el("span", "", "视频种子"));
-        if (seedInfo.copyText) {
-            seedHead.append(makeCopyButton("复制", () => seedInfo.copyText, copyTimers));
-        }
-        const seedVal = el("dd", `ahc-seed-val${seedInfo.display ? "" : " is-empty"}`, seedInfo.display || "未记录");
-        seedRow.append(seedHead, seedVal);
-        facts.append(seedRow);
+        const genMeta = normalizeGenMeta(clip);
+        let activeTab = "overview";
 
-        info.append(facts);
-        const promptBox = el("section", "ahl-contents ahc-prompt");
-        const promptHead = el("div", "ahl-section-head");
-        promptHead.append(
-            el("span", "", "提示词"),
-            makeCopyButton("复制提示词", () => clip.prompt || "", copyTimers),
-        );
-        promptBox.append(promptHead, el("pre", clip.prompt ? "" : "is-empty", clip.prompt || "保存时没有接提示词"));
-        info.append(promptBox);
-        const actions = el("div", "ahl-actions");
+        const hasGenMeta = genMeta.keys.length > 0;
+        const totalLoraCount = genMeta.loras.length;
+        const headlineModel = genMeta.models[0]?.name || "";
+
+        // Top Segmented Tab Bar
+        const tabWrap = el("div", "ahc-info-tabs");
+        const tabList = el("div", "ahc-tab-seg");
+        tabList.setAttribute("role", "tablist");
+        const overviewTab = el("button", "ahc-tab-btn", "概览 · 提示词");
+        overviewTab.type = "button";
+        overviewTab.setAttribute("role", "tab");
+        const recipeTab = el("button", "ahc-tab-btn");
+        recipeTab.type = "button";
+        recipeTab.setAttribute("role", "tab");
+        recipeTab.append(el("span", "", "生成配方"));
+        if (hasGenMeta) {
+            recipeTab.append(el("span", "ahc-tab-badge", totalLoraCount ? `LoRA×${totalLoraCount}` : "模型"));
+        }
+        tabList.append(overviewTab, recipeTab);
+        tabWrap.append(tabList);
+
+        const infoBody = el("div", "ahc-info-body");
+
+        const formatPassDur = name => {
+            if (have[name] === undefined) return "";
+            const v = clip.variants?.[name] || clip;
+            return [have[name] ? `${have[name].toFixed(2)} 秒` : "", v.frames ? `${v.frames} 帧` : ""].filter(Boolean).join(" · ");
+        };
+
+        const buildSpecBar = () => {
+            const bar = el("div", "ahc-spec-bar");
+            const items = [];
+            for (const name of [PASS_ONE, PASS_TWO]) {
+                const dur = formatPassDur(name);
+                if (dur) items.push({ lbl: name, val: dur, mono: true });
+            }
+            const res = resolutionOf(clip);
+            if (res) items.push({ lbl: "分辨率", val: res, mono: true });
+            const parent = parentLabel(clip, this.cards) || "全新段落";
+            items.push({ lbl: "接自", val: parent, mono: false });
+
+            items.forEach((item, idx) => {
+                const isLastOdd = items.length % 2 === 1 && idx === items.length - 1;
+                const c = el("div", `ahc-spec-cell${isLastOdd ? " is-wide" : ""}`);
+                c.append(el("span", "ahc-spec-lbl", item.lbl));
+                const v = el("strong", `ahc-spec-val${item.mono ? " is-mono" : ""}`, item.val || "—");
+                v.title = item.val || "";
+                c.append(v);
+                bar.append(c);
+            });
+            return bar;
+        };
+
+        const buildSeedStrip = (label, displayText, copyVal) => {
+            const row = el("div", "ahc-strip-card");
+            const left = el("div", "ahc-strip-main");
+            left.append(
+                el("span", "ahc-strip-lbl", label),
+                el("span", `ahc-seed-val${displayText ? "" : " is-empty"}`, displayText || "未记录"),
+            );
+            row.append(left);
+            if (copyVal) row.append(makeCopyButton("复制", () => copyVal, copyTimers));
+            return row;
+        };
+
+        const renderOverview = () => {
+            const frag = document.createDocumentFragment();
+            frag.append(buildSpecBar());
+            frag.append(buildSeedStrip("种子", seedInfo.display, seedInfo.copyText));
+
+            if (hasGenMeta) {
+                const pill = el("button", "ahc-recipe-summary");
+                pill.type = "button";
+                const left = el("div", "ahc-recipe-summary-main");
+                left.append(
+                    el("span", "ahc-strip-lbl", "模型与 LoRA"),
+                    el("strong", "ahc-recipe-summary-name", headlineModel ? shortAssetName(headlineModel) : "已记录采样配方"),
+                );
+                if (headlineModel) left.lastChild.title = headlineModel;
+                const right = el("div", "ahc-recipe-summary-right");
+                if (totalLoraCount) {
+                    right.append(el("span", "ahc-lora-pill", `LoRA ×${totalLoraCount}`));
+                }
+                right.append(el("span", "ahc-recipe-jump", "详情 →"));
+                pill.append(left, right);
+                pill.addEventListener("click", () => switchTab("recipe"));
+                frag.append(pill);
+            }
+
+            const promptBox = el("section", "ahl-contents ahc-prompt");
+            const promptHead = el("div", "ahl-section-head");
+            promptHead.append(
+                el("span", "", "提示词"),
+                makeCopyButton("复制提示词", () => clip.prompt || "", copyTimers),
+            );
+            promptBox.append(promptHead, el("pre", clip.prompt ? "" : "is-empty", clip.prompt || "保存时没有接提示词"));
+            frag.append(promptBox);
+            return frag;
+        };
+
+        const renderRecipe = () => {
+            const frag = document.createDocumentFragment();
+
+            if (!hasGenMeta) {
+                const empty = el("div", "ahc-recipe-empty");
+                empty.append(
+                    icon("sliders-h"),
+                    el("strong", "", "未记录模型与 LoRA 配方"),
+                    el("p", "", "该片段由旧版本保存；新生成的片段会自动提取主模型、LoRA 权重与采样参数。"),
+                );
+                frag.append(empty);
+            } else {
+                // Model block(s) — full wrapped name, never truncated
+                if (genMeta.models.length) {
+                    const mBlock = el("div", "ahc-recipe-section");
+                    const mHead = el("div", "ahc-recipe-head");
+                    mHead.append(el("span", "", "主模型 (Model)"));
+                    if (genMeta.models.length === 1) {
+                        mHead.append(makeCopyButton("复制", () => genMeta.models[0].name, copyTimers));
+                    }
+                    mBlock.append(mHead);
+                    for (const m of genMeta.models) {
+                        const box = el("div", "ahc-model-box");
+                        if (m.stage) box.append(el("span", "ahc-stage-tag", m.stage));
+                        const mName = el("span", "ahc-model-name", shortAssetName(m.name));
+                        mName.title = m.name;
+                        box.append(mName);
+                        if (genMeta.models.length > 1) {
+                            box.append(makeCopyButton("复制", () => m.name, copyTimers));
+                        }
+                        mBlock.append(box);
+                    }
+                    frag.append(mBlock);
+                }
+
+                // LoRAs block — unified across 一采 & 二采, full wrapped name + read-only weight pill
+                const lBlock = el("div", "ahc-recipe-section");
+                const lHead = el("div", "ahc-recipe-head");
+                lHead.append(el("span", "", "LoRA 列表"), el("span", "ahc-recipe-count", `${genMeta.loras.length} 个`));
+                lBlock.append(lHead);
+                if (!genMeta.loras.length) {
+                    lBlock.append(el("div", "ahc-lora-empty", "未使用 LoRA"));
+                } else {
+                    const list = el("div", "ahc-lora-list");
+                    for (const item of genMeta.loras) {
+                        const row = el("div", "ahc-lora-item");
+                        const nameEl = el("div", "ahc-lora-name", shortAssetName(item.name));
+                        nameEl.title = item.name;
+                        const metaRow = el("div", "ahc-lora-meta");
+                        const has1 = item.s1 !== null;
+                        const has2 = item.s2 !== null;
+                        if (genMeta.hasBoth) {
+                            const stageText = has1 && has2 ? "一采 · 二采" : (has1 ? "仅一采" : "仅二采");
+                            metaRow.append(el("span", `ahc-stage-tag${has1 && has2 ? " is-both" : ""}`, stageText));
+                        }
+                        if (has1 && has2 && item.s1 !== item.s2) {
+                            metaRow.append(
+                                el("span", "ahc-weight-pill", `一采权重 ${item.s1.toFixed(2)}`),
+                                el("span", "ahc-weight-pill", `二采权重 ${item.s2.toFixed(2)}`),
+                            );
+                        } else {
+                            const st = has1 ? item.s1 : item.s2;
+                            metaRow.append(el("span", "ahc-weight-pill", `权重 ${st.toFixed(2)}`));
+                        }
+                        row.append(nameEl, metaRow);
+                        list.append(row);
+                    }
+                    lBlock.append(list);
+                }
+                frag.append(lBlock);
+
+                // Sampler params
+                if (genMeta.params.length) {
+                    const sBlock = el("div", "ahc-recipe-section");
+                    const sHead = el("div", "ahc-recipe-head");
+                    sHead.append(el("span", "", "采样参数"));
+                    if (genMeta.hasBoth && genMeta.params.some(p => p.value.includes(" / "))) {
+                        sHead.append(el("span", "ahc-recipe-hint", "一采 / 二采"));
+                    }
+                    const grid = el("div", "ahc-param-grid");
+                    for (const p of genMeta.params) {
+                        const pc = el("div", "ahc-param-cell");
+                        pc.title = p.title;
+                        pc.append(el("span", "ahc-param-lbl", p.label));
+                        pc.append(el("strong", "ahc-param-val", p.value));
+                        grid.append(pc);
+                    }
+                    sBlock.append(sHead, grid);
+                    frag.append(sBlock);
+                }
+            }
+
+            // Seed strip
+            frag.append(buildSeedStrip("视频种子", seedInfo.display, seedInfo.copyText));
+
+            // Traceability footer
+            const trace = el("div", "ahc-trace");
+            const d1 = formatPassDur(PASS_ONE);
+            const d2 = formatPassDur(PASS_TWO);
+            if (d1 && d2 && d1 !== d2) {
+                const r = el("div", "ahc-trace-row");
+                r.append(el("span", "ahc-trace-lbl", "时长明细"), el("span", "ahc-trace-val", `一采 ${d1} / 二采 ${d2}`));
+                trace.append(r);
+            }
+            if (createdText) {
+                const r = el("div", "ahc-trace-row");
+                r.append(el("span", "ahc-trace-lbl", "生成时间"), el("span", "ahc-trace-val", createdText));
+                trace.append(r);
+            }
+            if (clip.clip_id) {
+                const r = el("div", "ahc-trace-row");
+                const right = el("div", "ahc-trace-id");
+                const val = el("span", "ahc-trace-val", clip.clip_id);
+                val.title = clip.clip_id;
+                right.append(val, makeCopyButton("复制", () => clip.clip_id, copyTimers));
+                r.append(el("span", "ahc-trace-lbl", "片段 ID"), right);
+                trace.append(r);
+            }
+            if (trace.childElementCount) frag.append(trace);
+            return frag;
+        };
+
+        const renderInfoBody = () => {
+            overviewTab.setAttribute("aria-selected", String(activeTab === "overview"));
+            recipeTab.setAttribute("aria-selected", String(activeTab === "recipe"));
+            infoBody.replaceChildren(activeTab === "overview" ? renderOverview() : renderRecipe());
+            infoBody.scrollTop = 0;
+        };
+        const switchTab = tab => {
+            if (activeTab === tab) return;
+            activeTab = tab;
+            renderInfoBody();
+        };
+        overviewTab.addEventListener("click", () => switchTab("overview"));
+        recipeTab.addEventListener("click", () => switchTab("recipe"));
+        onStagePassChange = null;
+
+        renderInfoBody();
+
+        // Sticky Footer Actions
+        const actions = el("div", "ahl-actions ahc-info-foot");
         const use = el("button", "ahl-btn is-primary");
         use.type = "button";
         const current = this.target() === clip;
@@ -1499,7 +1812,8 @@ export class ClipPickerPanel {
         use.disabled = draft ? !clip.stage_ready || this.refineId === clip.clip_id : current || Boolean(this.refineId);
         use.addEventListener("click", () => { if (draft) this.chooseRefine(clip); else this.pick(clip); done(); });
         actions.append(use);
-        info.append(actions);
+
+        info.append(tabWrap, infoBody, actions);
         body.append(stage, info);
         dialog.append(head, body);
         overlay.append(dialog);

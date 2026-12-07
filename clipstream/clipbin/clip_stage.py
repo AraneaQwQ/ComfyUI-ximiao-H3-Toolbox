@@ -158,6 +158,225 @@ def _extract_branch_seed(graph, nodes, sampler_ids=None):
     return None
 
 
+def _resolve_scalar_input(graph, value, kind, depth=0):
+    """Resolve a literal scalar (int/float/str) directly or through upstream primitive links."""
+    if kind == "int" and type(value) is int:
+        return value
+    if kind == "float" and isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    if kind == "str" and isinstance(value, str) and value.strip():
+        return value.strip()
+    if not _is_link(value) or depth >= 8:
+        return None
+    node = graph.get(value[0])
+    if not isinstance(node, dict):
+        return None
+    inputs = node.get("inputs") or {}
+    for key in ("value", "seed", "noise_seed", "int", "float", "number", "string", "text", "a"):
+        if key in inputs:
+            found = _resolve_scalar_input(graph, inputs[key], kind, depth + 1)
+            if found is not None:
+                return found
+    return None
+
+
+def _extract_branch_meta(graph, nodes, sampler_ids=None):
+    """Extract model, active LoRAs, and sampler parameters feeding a sampling branch."""
+    if not isinstance(graph, dict):
+        return {}
+    allowed = set(nodes or ())
+    meta = {}
+    loras = []
+    model_name = None
+
+    def _clean_strength(raw, default=1.0):
+        val = _resolve_scalar_input(graph, raw, "float")
+        return round(val, 3) if val is not None else default
+
+    def _slot_sort_key(key):
+        parts = []
+        buf = ""
+        is_num = False
+        for ch in str(key):
+            if ch.isdigit() == is_num:
+                buf += ch
+            else:
+                if buf:
+                    parts.append((0, int(buf)) if is_num else (1, buf))
+                buf = ch
+                is_num = ch.isdigit()
+        if buf:
+            parts.append((0, int(buf)) if is_num else (1, buf))
+        return parts
+
+    def _collect_loras_from_node(node):
+        ctype = str(node.get("class_type") or "")
+        cl = ctype.lower()
+        inputs = node.get("inputs") or {}
+        if "lora" not in cl:
+            return
+        node_loras = []
+        # Power Lora Loader (rgthree) stores dict slots: lora_1: {on, lora, strength}
+        found_slot = False
+        for k in sorted(inputs.keys(), key=_slot_sort_key):
+            v = inputs[k]
+            if isinstance(v, dict) and ("lora" in v or "lora_name" in v):
+                found_slot = True
+                if v.get("on") is False:
+                    continue
+                lname = str(v.get("lora") or v.get("lora_name") or "").strip()
+                if not lname or lname.lower() == "none":
+                    continue
+                st = _clean_strength(v.get("strength", v.get("strength_model", 1.0)), 1.0)
+                if st == 0:
+                    continue
+                node_loras.append({"name": lname, "strength": st})
+        if found_slot:
+            loras.extend(reversed(node_loras))
+            return
+        # Standard LoraLoader / LoraLoaderModelOnly / WanVideoLoraSelect
+        lname = _resolve_scalar_input(graph, inputs.get("lora_name", inputs.get("lora")), "str")
+        if lname and lname.lower() != "none":
+            raw_st = inputs.get("strength_model", inputs.get("strength", 1.0))
+            st = _clean_strength(raw_st, 1.0)
+            if st != 0:
+                loras.append({"name": lname, "strength": st})
+
+    def _walk_model_chain(start_link):
+        nonlocal model_name
+        visited = set()
+        stack = [start_link]
+        while stack:
+            link = stack.pop()
+            if not _is_link(link):
+                continue
+            nid = link[0]
+            if nid in visited or (allowed and nid not in allowed):
+                continue
+            visited.add(nid)
+            node = graph.get(nid)
+            if not isinstance(node, dict):
+                continue
+            ctype = str(node.get("class_type") or "")
+            cl = ctype.lower()
+            inputs = node.get("inputs") or {}
+
+            _collect_loras_from_node(node)
+
+            # Check if this node is a diffusion/checkpoint model loader
+            if model_name is None and "lora" not in cl and "upscale" not in cl and "vae" not in cl and "clip" not in cl:
+                for mkey in ("unet_name", "ckpt_name", "model_name", "diffusion_model"):
+                    if mkey in inputs:
+                        cand = _resolve_scalar_input(graph, inputs[mkey], "str")
+                        if cand and cand.lower() != "none":
+                            model_name = cand
+                            break
+
+            # Continue walking upstream along model-carrying inputs (fallback to generic passthroughs like ReservedVRAMSetter.anything)
+            pushed = False
+            for inp_key in ("model", "MODEL", "unet", "diffusion_model", "model_patcher", "pass_through", "pipe", "base_model"):
+                if inp_key in inputs and _is_link(inputs[inp_key]):
+                    stack.append(inputs[inp_key])
+                    pushed = True
+            if not pushed:
+                for inp_key in ("anything", "any", "input", "input_1", "signal", "value", "obj", "a"):
+                    if inp_key in inputs and _is_link(inputs[inp_key]):
+                        stack.append(inputs[inp_key])
+                        pushed = True
+
+    for sid in sorted(sampler_ids or ()):
+        snode = graph.get(sid)
+        if not isinstance(snode, dict):
+            continue
+        sin = snode.get("inputs") or {}
+
+        # 1. Model & LoRA chain via guider -> model (SamplerCustomAdvanced) or direct model (KSampler)
+        if _is_link(sin.get("guider")):
+            gnode = graph.get(sin["guider"][0])
+            if isinstance(gnode, dict):
+                gin = gnode.get("inputs") or {}
+                if _is_link(gin.get("model")):
+                    _walk_model_chain(gin["model"])
+                if "cfg" not in meta:
+                    for ckey in ("cfg", "cfg_conds"):
+                        if ckey in gin:
+                            cval = _resolve_scalar_input(graph, gin[ckey], "float")
+                            if cval is not None:
+                                meta["cfg"] = round(cval, 2)
+                                break
+        elif _is_link(sin.get("model")):
+            _walk_model_chain(sin["model"])
+
+        # 2. Sampler name
+        if "sampler" not in meta:
+            if _is_link(sin.get("sampler")):
+                sp = graph.get(sin["sampler"][0])
+                if isinstance(sp, dict):
+                    sname = _resolve_scalar_input(graph, (sp.get("inputs") or {}).get("sampler_name"), "str")
+                    if sname:
+                        meta["sampler"] = sname
+            else:
+                sname = _resolve_scalar_input(graph, sin.get("sampler_name"), "str")
+                if sname:
+                    meta["sampler"] = sname
+
+        # 3. Steps & scheduler (via sigmas node, incl. AmiaomiaoH3_TwoPassSigmas, or direct inputs)
+        if _is_link(sin.get("sigmas")):
+            sg_id, sg_slot = sin["sigmas"][0], sin["sigmas"][1]
+            sg = graph.get(sg_id)
+            if isinstance(sg, dict):
+                sgin = sg.get("inputs") or {}
+                if "steps" not in meta:
+                    step_key = "steps" if "steps" in sgin else ("first_steps" if sg_slot == 0 and "first_steps" in sgin else ("second_steps" if sg_slot == 1 and "second_steps" in sgin else None))
+                    if step_key:
+                        st = _resolve_scalar_input(graph, sgin[step_key], "int")
+                        if st is not None and st > 0:
+                            meta["steps"] = st
+                if "scheduler" not in meta and "scheduler" in sgin:
+                    sch = _resolve_scalar_input(graph, sgin["scheduler"], "str")
+                    if sch:
+                        meta["scheduler"] = sch
+        if "steps" not in meta and "steps" in sin:
+            st = _resolve_scalar_input(graph, sin["steps"], "int")
+            if st is not None and st > 0:
+                meta["steps"] = st
+        if "scheduler" not in meta and "scheduler" in sin:
+            sch = _resolve_scalar_input(graph, sin["scheduler"], "str")
+            if sch:
+                meta["scheduler"] = sch
+        if "cfg" not in meta and "cfg" in sin:
+            cval = _resolve_scalar_input(graph, sin["cfg"], "float")
+            if cval is not None:
+                meta["cfg"] = round(cval, 2)
+
+    # Fallback: if a custom passthrough node hid the base loader from _walk_model_chain, scan allowed branch nodes
+    if model_name is None:
+        for nid in sorted(allowed):
+            node = graph.get(nid)
+            if not isinstance(node, dict):
+                continue
+            cl = str(node.get("class_type") or "").lower()
+            if any(bad in cl for bad in ("lora", "upscale", "vae", "clip", "depth", "controlnet")):
+                continue
+            inputs = node.get("inputs") or {}
+            for mkey in ("unet_name", "ckpt_name"):
+                if mkey in inputs:
+                    cand = _resolve_scalar_input(graph, inputs[mkey], "str")
+                    if cand and cand.lower() != "none":
+                        model_name = cand
+                        break
+            if model_name:
+                break
+
+    if model_name:
+        meta["model"] = model_name
+    if loras:
+        # Reverse so application order runs from base model -> final LoRA
+        loras.reverse()
+        meta["loras"] = loras
+    return meta
+
+
 def _slice(graph, reached):
     return {nid: node for nid, node in graph.items() if nid in reached}
 
@@ -370,6 +589,8 @@ def plan_submission(graph):
             graph[motion_id]["inputs"]["defer_hold"] = False
     seed_1 = _extract_branch_seed(graph, first_path, first_samplers) if stage in ("first", "full", "single") else None
     seed_2 = None
+    meta_1 = _extract_branch_meta(graph, first_path, first_samplers) if stage in ("first", "full", "single") else None
+    meta_2 = None
 
     if stage in ("full", "second"):
         second = _wired(sin, "latent_2")
@@ -417,6 +638,7 @@ def plan_submission(graph):
         if stage == "second":
             _restore(replay, card["stage_recipe"])
             seed_2 = _extract_branch_seed(replay, set(replay.keys()), second_samplers)
+            meta_2 = _extract_branch_meta(replay, set(replay.keys()), second_samplers)
             parent = stage_parent(project, card)
             if parent:
                 requested = _second_size(replay, prep[0])
@@ -427,6 +649,7 @@ def plan_submission(graph):
         else:
             plan["recipe"] = _recipe(replay)
             seed_2 = _extract_branch_seed(replay, set(replay.keys()), second_samplers)
+            meta_2 = _extract_branch_meta(replay, set(replay.keys()), second_samplers)
             if normalize_mode(pin.get("mode")) == MODE_CONTINUE:
                 requested = _second_size(graph, prep[0])
                 check_second_size(continued_card(project, pin.get("clip_selection", LATEST)), requested)
@@ -442,6 +665,13 @@ def plan_submission(graph):
         plan["seed"] = primary_seed
     if seeds:
         plan["seeds"] = seeds
+    gen_meta = {}
+    if meta_1:
+        gen_meta["一采"] = meta_1
+    if meta_2:
+        gen_meta["二采"] = meta_2
+    if gen_meta:
+        plan["gen_meta"] = gen_meta
 
     if stage in ("first", "single"):
         first_video = _wired(sin, "draft_video")
