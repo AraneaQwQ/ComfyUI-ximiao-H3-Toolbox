@@ -44,6 +44,8 @@ python -m pip install -r ComfyUI-ximiao-H3-Toolbox/requirements.txt
 
 示例工作流见 [`workflows/`](workflows/)。
 
+[H3 单采接续工作流（Toolbox 范例）](workflows/H3单采接续工作流（Toolbox范例）.json) 使用「H3 生成设置（单采）」和 Motion Context V2，默认采用 Masked Hold。导入后选择本机模型、填写提示词；第一段用「全新段落」，后续切到「接续前段」。依赖和端口说明见 [单采生成设置](docs/single-generation-settings.md)。
+
 「h3 视频自动处理裁切+合并 v2」演示视频均分、按场景切分和从 Clip Bin 项目合并片段。需要 VideoHelperSuite 和 Depth Anything V2 节点包。导入后请在 `VHS_LoadVideo` 选择自己的视频；合并节点独立读取已有 Clip Bin 项目，请选择已归档片段的项目。
 
 ## 锁卡

@@ -25,6 +25,7 @@ from .core import (MAX_AUDIOS, MAX_IMAGES, MAX_VIDEOS, ORIENTATIONS, RATIO_NAMES
 NODE_ID = "AmiaomiaoH3_ReferenceHub"
 REF2V_NODE_ID = "AmiaomiaoH3_ReferenceToVideo"
 SETTINGS_NODE_ID = "AmiaomiaoH3_GenerationSettings"
+SINGLE_SETTINGS_NODE_ID = "AmiaomiaoH3_GenerationSettingsSingle"
 PROMPT_NODE_ID = "AmiaomiaoH3_Prompt"
 H3Refs = io.Custom("H3_REFS")
 H3Settings = io.Custom("H3_GENERATION_SETTINGS")
@@ -298,6 +299,8 @@ class H3ReferenceToVideo(io.ComfyNode):
         if settings is not None:
             check_settings(settings)
             second = sampling_pass == "二采"
+            if second and settings.get("single_pass"):
+                raise ValueError("「H3 生成设置（单采）」只支持一采。请把参考生成视频切到「一采」，或换用「H3 生成设置」。")
             width = settings["width_2"] if second else settings["width"]
             height = settings["height_2"] if second else settings["height"]
             length = settings["length"]
@@ -373,6 +376,33 @@ class H3GenerationSettings(io.ComfyNode):
         return io.NodeOutput(settings, settings["width"], settings["height"], settings["width_2"],
                              settings["height_2"], settings["length"], settings["length"] / 24.0,
                              ui={"h3_settings": [ui]})
+
+
+class H3GenerationSettingsSingle(H3GenerationSettings):
+    @classmethod
+    def define_schema(cls):
+        schema = super().define_schema()
+        schema.node_id = SINGLE_SETTINGS_NODE_ID
+        schema.display_name = "H3 生成设置（单采）"
+        schema.description = "为单采设定视频时长、参考视频与成片画幅。接入「H3 参考生成视频」的一采。"
+        schema.inputs = [item for item in schema.inputs if item.id != "upscale"]
+        schema.outputs = [
+            schema.outputs[0],
+            io.Int.Output(display_name="成片宽", tooltip="对齐到 32 的成片宽度。"),
+            io.Int.Output(display_name="成片高", tooltip="对齐到 32 的成片高度。"),
+            *schema.outputs[5:],
+        ]
+        return schema
+
+    @classmethod
+    def execute(cls, seconds, follow_reference, ratio, orientation, megapixels,
+                pad_reference=True, custom_width=1344, custom_height=768, refs=None):
+        result = super().execute(seconds, follow_reference, ratio, orientation, megapixels,
+                                 1.0, pad_reference, custom_width, custom_height, refs)
+        settings, width, height, _, _, length, duration = result.result
+        ui = result.ui["h3_settings"][0]
+        return io.NodeOutput({**settings, "single_pass": True}, width, height, length, duration,
+                             ui={"h3_settings": [{k: v for k, v in ui.items() if k not in ("width_2", "height_2")}]})
 
 
 class H3TwoPassSigmas(io.ComfyNode):
@@ -550,5 +580,5 @@ class H3ReleaseTextEncoder(io.ComfyNode):
         return io.NodeOutput(pass_through)
 
 
-NODE_LIST = [H3ReferenceHub, H3ReferenceToVideo, H3GenerationSettings, H3TwoPassSigmas, H3SecondPassPrepare,
+NODE_LIST = [H3ReferenceHub, H3ReferenceToVideo, H3GenerationSettings, H3GenerationSettingsSingle, H3TwoPassSigmas, H3SecondPassPrepare,
              H3Prompt, H3ReleaseTextEncoder]

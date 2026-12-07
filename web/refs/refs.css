@@ -1741,10 +1741,10 @@ button.ahl-thumb:hover {
 .ahs-custom-label { font-size: calc(12.5px * var(--h3-font-scale, 1)); font-weight: 600; color: var(--ahr-muted); }
 .ahs-times { color: var(--ahr-faint); font-weight: 700; }
 
-/* Bottom 3-column live output HUD */
+/* Bottom live output HUD: three columns for dual pass, two for single pass. */
 .ahs-hud {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(var(--ahs-hud-columns, 3), minmax(0, 1fr));
     gap: 1px;
     overflow: hidden;
     border: 1px solid var(--ahs-line-strong);
@@ -1752,6 +1752,7 @@ button.ahl-thumb:hover {
     background: var(--ahs-line);
     box-shadow: var(--ahs-shadow);
 }
+.ahs.is-single-pass { --ahs-hud-columns: 2; }
 .ahs-hud-cell {
     display: flex;
     flex-direction: column;

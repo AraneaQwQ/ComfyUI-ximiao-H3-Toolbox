@@ -27,6 +27,7 @@ import { localPointerX, sidebarWidthsFor, laneSpaceBonus, createGuideHistory, re
 import { app } from "../../../scripts/app.js";
 import { api } from "../../../scripts/api.js";
 import { addPanel } from "./dom_panel.js";
+import { isGenerationSettingsNode } from "../refs/refs_state.js";
 import { createCardZoom } from "./card_zoom.js";
 import { appendThumbnail } from "./thumb_fit.js";
 import { insertPosition } from "./ref_state.js";
@@ -383,11 +384,11 @@ function installGuideNode(node) {
 
     function generationSettings() {
         const direct = linkedNode(node, "length_seconds");
-        if (direct?.type === "AmiaomiaoH3_GenerationSettings") return direct;
+        if (isGenerationSettingsNode(direct?.type)) return direct;
         if (direct || ownSecondsRaw() > 0) return null;
         const generator = linkedNode(node, "latent");
         const settings = generator?.type === "AmiaomiaoH3_ReferenceToVideo" ? linkedNode(generator, "settings") : null;
-        return settings?.type === "AmiaomiaoH3_GenerationSettings" ? settings : null;
+        return isGenerationSettingsNode(settings?.type) ? settings : null;
     }
 
     function upstreamLength() {

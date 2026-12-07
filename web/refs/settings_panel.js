@@ -1,5 +1,4 @@
-// H3 生成设置: duration, reference video switches, pass-1 megapixels, pass-2 upscale,
-// aspect ratio tiles, and live 3-column output HUD (Soft Luminous design system).
+// H3 生成设置: shared duration, reference video, picture controls and output HUD.
 // Edits the node's own hidden widgets only — zero backend/widget schema changes.
 import { RATIOS, planSize, scaledSize, secondsToLength } from "./refs_state.js";
 
@@ -70,13 +69,15 @@ const PAD_DETAIL_NOTE = "对齐网格：17n + 5 帧 · 开启「跟随 Video 1�
 
 export class SettingsPanel {
     // fields: { get(name), set(name, value) } bound to the node widgets.
-    constructor(fields) {
+    constructor(fields, { singlePass = false } = {}) {
         this.fields = fields;
+        this.singlePass = singlePass;
         this.liveReference = { status: "missing", text: "未启用 Video 1" };
         this.popover = null;
         this.popoverAnchor = null;
         this.onGlobalClose = () => this.hidePopover();
         this.root = el("div", "ahr ahs");
+        this.root.classList.toggle("is-single-pass", singlePass);
         this.render();
     }
 
@@ -209,6 +210,36 @@ export class SettingsPanel {
         return group;
     }
 
+    upscaleRow() {
+        const row = el("div", "ahs-param-row");
+        const label = el("div", "ahs-param-label");
+        const strong = el("strong");
+        strong.append(el("span", "", "二采放大"), el("span", "ahs-pass-tag", "P2"));
+        label.append(strong, el("small", "", "二采 3D 放大倍率"));
+
+        const controls = el("div", "ahs-param-controls");
+        const chips = el("div", "ahs-chip-group");
+        const field = this.unitNumberField("upscale", "倍", {
+            min: 1, max: 4, step: 0.05, digits: 2, aligned: true, label: "二采放大倍率",
+        });
+        this.upInput = field.input;
+        this.upButtons = [];
+        for (const preset of [1.5, 2.0]) {
+            const chip = el("button", "ahs-chip", `${preset.toFixed(1)}×`);
+            chip.type = "button";
+            chip.dataset.up = String(preset);
+            chip.addEventListener("click", () => {
+                this.upInput.value = field.formatVal(preset);
+                this.set("upscale", preset, false);
+            });
+            this.upButtons.push(chip);
+            chips.append(chip);
+        }
+        controls.append(chips, field.wrap);
+        row.append(label, controls);
+        return row;
+    }
+
     render() {
         this.hidePopover();
         this.root.replaceChildren();
@@ -302,7 +333,8 @@ export class SettingsPanel {
         const mpRow = el("div", `ahs-param-row${custom ? " is-dimmed" : ""}`);
         const mpLabel = el("div", "ahs-param-label");
         const mpStrong = el("strong");
-        mpStrong.append(el("span", "", "一采像素"), el("span", "ahs-pass-tag", "P1"));
+        mpStrong.append(el("span", "", this.singlePass ? "成片像素" : "一采像素"));
+        if (!this.singlePass) mpStrong.append(el("span", "ahs-pass-tag", "P1"));
         mpLabel.append(mpStrong, el("small", "", custom ? "自定义宽高模式下不生效" : "按比例分配总像素面积"));
 
         const mpControls = el("div", "ahs-param-controls");
@@ -329,34 +361,8 @@ export class SettingsPanel {
         mpControls.append(mpChips, mpField.wrap);
         mpRow.append(mpLabel, mpControls);
 
-        // Row 2: 二采放大 (1.5× / 2.0× + aligned 倍 input)
-        const upRow = el("div", "ahs-param-row");
-        const upLabel = el("div", "ahs-param-label");
-        const upStrong = el("strong");
-        upStrong.append(el("span", "", "二采放大"), el("span", "ahs-pass-tag", "P2"));
-        upLabel.append(upStrong, el("small", "", "二采 3D 放大倍率"));
-
-        const upControls = el("div", "ahs-param-controls");
-        const upChips = el("div", "ahs-chip-group");
-        const upField = this.unitNumberField("upscale", "倍", {
-            min: 1, max: 4, step: 0.05, digits: 2, aligned: true, label: "二采放大倍率",
-        });
-        this.upInput = upField.input;
-        this.upButtons = [];
-        for (const preset of [1.5, 2.0]) {
-            const chip = el("button", "ahs-chip", `${preset.toFixed(1)}×`);
-            chip.type = "button";
-            chip.dataset.up = String(preset);
-            chip.addEventListener("click", () => {
-                this.upInput.value = upField.formatVal(preset);
-                this.set("upscale", preset, false);
-            });
-            this.upButtons.push(chip);
-            upChips.append(chip);
-        }
-        upControls.append(upChips, upField.wrap);
-        upRow.append(upLabel, upControls);
-        scaleCard.append(mpRow, upRow);
+        scaleCard.append(mpRow);
+        if (!this.singlePass) scaleCard.append(this.upscaleRow());
 
         // 4. 画幅 (BELOW 二采放大, pure aspect ratio + orientation + custom W×H drawer)
         const picture = el("section", "ahs-section ahs-card");
@@ -404,22 +410,26 @@ export class SettingsPanel {
             picture.append(customBar);
         }
 
-        // 5. 底部 3 列实时输出 HUD (Retained auto-calculation with clean visual hierarchy)
+        // 5. 实时输出 HUD
         this.result = el("footer", "ahs-hud");
         this.hudP1 = el("span", "ahs-hud-val");
         this.hudP1Sub = el("span", "ahs-hud-sub");
-        this.hudP2 = el("span", "ahs-hud-val");
-        this.hudP2Sub = el("span", "ahs-hud-sub");
         this.hudLen = el("span", "ahs-hud-val");
         this.hudLenSub = el("span", "ahs-hud-sub");
 
-        const cell1 = el("div", "ahs-hud-cell");
-        cell1.append(el("span", "ahs-hud-label", "一采输出"), this.hudP1, this.hudP1Sub);
-        const cell2 = el("div", "ahs-hud-cell is-hero");
-        cell2.append(el("span", "ahs-hud-label", "二采成片"), this.hudP2, this.hudP2Sub);
+        const cell1 = el("div", this.singlePass ? "ahs-hud-cell is-hero" : "ahs-hud-cell");
+        cell1.append(el("span", "ahs-hud-label", this.singlePass ? "成片尺寸" : "一采输出"), this.hudP1, this.hudP1Sub);
+        this.result.append(cell1);
+        if (!this.singlePass) {
+            this.hudP2 = el("span", "ahs-hud-val");
+            this.hudP2Sub = el("span", "ahs-hud-sub");
+            const cell2 = el("div", "ahs-hud-cell is-hero");
+            cell2.append(el("span", "ahs-hud-label", "二采成片"), this.hudP2, this.hudP2Sub);
+            this.result.append(cell2);
+        }
         const cell3 = el("div", "ahs-hud-cell");
         cell3.append(el("span", "ahs-hud-label", "实际长度"), this.hudLen, this.hudLenSub);
-        this.result.append(cell1, cell2, cell3);
+        this.result.append(cell3);
 
         this.root.append(duration, reference, scaleCard, picture, this.result);
         this.updateResult();
@@ -442,7 +452,6 @@ export class SettingsPanel {
             this.value("custom_height"),
         );
         const upscale = Number(this.value("upscale")) || 1;
-        const [w2, h2] = scaledSize(w, h, upscale);
         const follow = !!this.value("follow_reference");
         const custom = this.value("ratio") === "自定义";
         const seconds = Number(this.value("seconds")) || 0;
@@ -495,8 +504,11 @@ export class SettingsPanel {
         const actualMp = ((w * h) / (1024 * 1024)).toFixed(2);
         this.hudP1.textContent = `${w} × ${h}`;
         this.hudP1Sub.textContent = `实测 ${actualMp} MP · 32 对齐`;
-        this.hudP2.textContent = `${w2} × ${h2}`;
-        this.hudP2Sub.textContent = `${upscale.toFixed(2)}× 放大`;
+        if (!this.singlePass) {
+            const [w2, h2] = scaledSize(w, h, upscale);
+            this.hudP2.textContent = `${w2} × ${h2}`;
+            this.hudP2Sub.textContent = `${upscale.toFixed(2)}× 放大`;
+        }
         this.hudLen.textContent = hudLenMain;
         this.hudLenSub.textContent = hudLenDetail;
     }

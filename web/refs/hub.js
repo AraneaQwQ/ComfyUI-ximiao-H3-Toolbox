@@ -1,6 +1,6 @@
 import { app } from "../../../scripts/app.js";
 import { api } from "../../../scripts/api.js";
-import { NODE_ID, PROMPT_NODE_ID, SETTINGS_NODE_ID, parseDocument, secondsToLength } from "./refs_state.js";
+import { NODE_ID, PROMPT_NODE_ID, SINGLE_SETTINGS_NODE_ID, isGenerationSettingsNode, parseDocument, secondsToLength } from "./refs_state.js";
 import { RefHubPanel, IMAGE_SETTINGS } from "./panel.js";
 import { SettingsPanel } from "./settings_panel.js";
 import { TwoPassSigmasPanel } from "./sigmas_panel.js";
@@ -38,7 +38,7 @@ if (!document.getElementById("amiaomiao-h3-refs-style")) {
     const link = document.createElement("link");
     link.id = "amiaomiao-h3-refs-style";
     link.rel = "stylesheet";
-    link.href = new URL("./refs.css?v=20261204a", import.meta.url).href;
+    link.href = new URL("./refs.css?v=20261207-single-settings", import.meta.url).href;
     document.head.append(link);
 }
 
@@ -67,7 +67,7 @@ app.registerExtension({
     async beforeRegisterNodeDef(nodeType, nodeData) {
         if (nodeData.name.startsWith("AmiaomiaoH3_")) normalizeClipboardMetadata(nodeType);
         if (nodeData.name === CLIP_PICKER_ID) nodeData.display_name = "H3 片段选择 v1";
-        if (nodeData.name === SETTINGS_NODE_ID) return registerSettingsNode(nodeType);
+        if (isGenerationSettingsNode(nodeData.name)) return registerSettingsNode(nodeType, nodeData.name === SINGLE_SETTINGS_NODE_ID);
         if (nodeData.name === SIGMAS_NODE_ID) return registerTwoPassSigmasNode(nodeType);
         if (nodeData.name === REF2V_NODE_ID) return registerRef2V(nodeType);
         if (nodeData.name === PROMPT_NODE_ID) return registerPromptNode(nodeType);
@@ -141,12 +141,13 @@ app.registerExtension({
     },
 });
 
-function registerSettingsNode(nodeType) {
+function registerSettingsNode(nodeType, singlePass) {
     const created = nodeType.prototype.onNodeCreated;
     nodeType.prototype.onNodeCreated = function () {
         const result = created?.apply(this, arguments);
         const widgets = new Map();
         for (const name of SETTINGS_FIELDS) {
+            if (singlePass && name === "upscale") continue;
             const widget = this.widgets?.find(item => item.name === name);
             if (!widget) return result;  // unexpected schema: leave the plain widgets visible
             widgets.set(name, widget);
@@ -169,7 +170,7 @@ function registerSettingsNode(nodeType) {
                 }
                 app.graph?.setDirtyCanvas(true, true);
             },
-        });
+        }, { singlePass });
         this.h3Settings = panel;
         const refreshReference = () => updateSettingsReference(this);
         this.h3SettingsReferenceRefresh = refreshReference;
@@ -179,7 +180,7 @@ function registerSettingsNode(nodeType) {
             serialize: false, hideOnZoom: false, margin: 10, getMinHeight: () => 360,
         });
         widget.serialize = false;
-        this.size = [Math.max(this.size[0], 496), Math.max(this.size[1], 710)];
+        this.size = [Math.max(this.size[0], 496), Math.max(this.size[1], singlePass ? 830 : 710)];
         return result;
     };
     const configure = nodeType.prototype.onConfigure;

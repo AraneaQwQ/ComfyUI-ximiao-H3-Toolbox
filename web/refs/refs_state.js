@@ -379,6 +379,8 @@ export function trimWindow(total, start = 0, duration = 0) {
 
 // ---------- H3 生成设置: mirrors refs_module/core.py ----------
 export const SETTINGS_NODE_ID = "AmiaomiaoH3_GenerationSettings";
+export const SINGLE_SETTINGS_NODE_ID = "AmiaomiaoH3_GenerationSettingsSingle";
+export const isGenerationSettingsNode = type => type === SETTINGS_NODE_ID || type === SINGLE_SETTINGS_NODE_ID;
 export const RATIOS = [["1:1", 1, 1], ["5:4", 5, 4], ["4:3", 4, 3], ["3:2", 3, 2], ["16:9", 16, 9],
     ["1.85:1", 1.85, 1], ["2:1", 2, 1], ["21:9", 21, 9], ["2.39:1", 2.39, 1]];
 // Python's round() is round-half-even; the sizes here never land on .5 exactly, but match it anyway.
