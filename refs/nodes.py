@@ -15,6 +15,7 @@ import json
 import logging
 import os
 import re
+import sys
 
 from comfy_api.latest import io
 
@@ -540,6 +541,41 @@ class H3Prompt(io.ComfyNode):
         return io.NodeOutput(text or "")
 
 
+def _can_detach(patcher):
+    """Return True when detaching does not trip ModelPatcherDynamic's non-CPU assert."""
+    load_device = getattr(patcher, "load_device", None)
+    return not getattr(patcher, "is_dynamic", lambda: False)() or getattr(load_device, "type", None) != "cpu"
+
+
+def _unload_loaded_entries(model_management, patcher):
+    """Unload and remove loaded-model entries matching the base patcher."""
+    for index in range(len(model_management.current_loaded_models) - 1, -1, -1):
+        entry = model_management.current_loaded_models[index]
+        loaded = entry.model
+        if loaded is None or loaded.clone_base_uuid != patcher.clone_base_uuid:
+            continue
+        # model_unload() releases Dynamic VRAM vbars and aimdo HostBuffers before popping.
+        if _can_detach(loaded):
+            if getattr(entry, "model_finalizer", None) is not None:
+                entry.model_unload(unpatch_weights=True)
+            else:
+                loaded.detach(unpatch_all=True)
+        model_management.current_loaded_models.pop(index)
+
+
+def _release_dynamic_ram(patcher):
+    """Release Dynamic VRAM vbars and HostBuffers while keeping dynamic_pins for prompt end."""
+    if _can_detach(patcher):
+        patcher.detach(unpatch_all=True)
+    if hasattr(patcher, "partially_unload_ram"):
+        # Keep model.dynamic_pins intact so PromptModelTracker.end() can call
+        # release_prompt_ref() without hitting KeyError after execution finishes.
+        load_device = getattr(patcher, "load_device", None)
+        dynamic_pins = getattr(getattr(patcher, "model", None), "dynamic_pins", None)
+        if not isinstance(dynamic_pins, dict) or load_device in dynamic_pins:
+            patcher.partially_unload_ram(1e32)
+
+
 class H3ReleaseTextEncoder(io.ComfyNode):
     """Free one CLIP after its prompts are encoded, and make the next run load it again."""
 
@@ -572,15 +608,19 @@ class H3ReleaseTextEncoder(io.ComfyNode):
         model = getattr(patcher, "model", None)
         if model is None:
             raise ValueError("H3 释放文本编码器：没有找到可释放的 CLIP。请接 CLIP 加载器的输出。")
-        for index in range(len(model_management.current_loaded_models) - 1, -1, -1):
-            loaded = model_management.current_loaded_models[index].model
-            if loaded is not None and loaded.clone_base_uuid == patcher.clone_base_uuid:
-                model_management.current_loaded_models.pop(index)
+        _unload_loaded_entries(model_management, patcher)
+        _release_dynamic_ram(patcher)
         model.to("meta")
         PromptServer.instance.prompt_queue.set_flag("free_memory", True)
         model_management.cleanup_models_gc()
         gc.collect()
         model_management.soft_empty_cache()
+        if sys.platform.startswith("linux"):
+            try:
+                import ctypes
+                ctypes.CDLL("libc.so.6").malloc_trim(0)
+            except OSError:
+                pass
         logger.info("[H3 释放文本编码器] 已释放 CLIP；本次运行结束后会清空节点缓存，下一次运行重新加载。")
         return io.NodeOutput(pass_through)
 
