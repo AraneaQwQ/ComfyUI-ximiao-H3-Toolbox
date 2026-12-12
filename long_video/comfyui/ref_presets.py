@@ -524,6 +524,10 @@ def _adopt_input_entries(
         if not _should_adopt_subfolder(kind, current, target_subfolder, include_other_projects):
             continue
         source = _entry_source(kind, entry)
+        if not source and current and not os.path.isdir(os.path.join(_input_dir(), current)):
+            # The folder the card names is gone (its project was renamed): the same file
+            # now sits in the project being saved, so adopt that instead of a dead path.
+            source = _safe_input_file(target_subfolder, str(entry.get("filename") or ""))
         if not source:
             continue
         filename = str(entry.get("filename") or "")
@@ -913,7 +917,7 @@ def rename_reference_project(kind: Any, project: Any, new_name: Any) -> Dict[str
     old = sanitize_project_name(project)
     new = _checked_name(new_name)
     if old == new:
-        return {"old": old, "name": new, "kind": kind, "renamed": False}
+        return {"old": old, "name": new, "kind": kind, "renamed": False, "files": {}}
     with _rename_lock, _library_lock(kind, old), _library_lock(kind, new):
         old_dir = ref_project_dir(kind, old, create=False)
         new_dir = ref_project_dir(kind, new, create=False)
@@ -976,7 +980,8 @@ def rename_reference_project(kind: Any, project: Any, new_name: Any) -> Dict[str
                 shutil.move(new_media, old_media)
             raise
     logger.info("[H3 Ref Libraries] Renamed the %s project '%s' -> '%s'", kind, old, new)
-    return {"old": old, "name": new, "kind": kind, "renamed": True}
+    # files: the panel's cards still name the old filenames when a merge had to suffix them.
+    return {"old": old, "name": new, "kind": kind, "renamed": True, "files": renamed_map}
 
 
 def get_legacy_refs_status() -> Dict[str, Any]:

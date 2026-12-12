@@ -71,6 +71,26 @@ export function attachLegacyImageFallback(imgEl, { primaryFallbackUrl, legacyFal
     });
 }
 
+// A project rename moves every card's media folder. Cards still naming the old folder
+// point at nothing, and the next save would write those dead paths back into the renamed
+// project's preset, so point them at the new folder first.
+export function retargetProjectEntries(entries, kind, from, to, files = null) {
+    const roots = [`${CURRENT_INPUT_ROOT}/${kind}`, `${LEGACY_INPUT_ROOT}/${kind}`];
+    const stale = new Set(roots.map(root => `${root}/${from}`));
+    const target = `${CURRENT_INPUT_ROOT}/${kind}/${to}`;
+    let changed = false;
+    const out = (entries ?? []).map(entry => {
+        const sf = String(entry?.subfolder || "").trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+        if (!stale.has(sf)) return entry;
+        changed = true;
+        const next = { ...entry, subfolder: target };
+        const renamed = files?.[entry.filename];
+        if (renamed) next.filename = renamed;
+        return next;
+    });
+    return changed ? out : entries;
+}
+
 export function syncSavedEntryPaths(localEntries, savedEntries) {
     if (!Array.isArray(localEntries) || !Array.isArray(savedEntries)) return false;
     if (localEntries.length !== savedEntries.length) return false;

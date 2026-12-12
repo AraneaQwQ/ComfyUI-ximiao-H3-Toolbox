@@ -716,7 +716,7 @@ class LibraryBrowser {
                 if (this.current === row.name) this.current = name;
                 this.contents.clear();
                 this.mode = "view";
-                this.handlers.onRenamed?.(row.name, name);
+                this.handlers.onRenamed?.(row.name, name, data);
                 await this.refresh(name);
                 this.toast(`已改名为「${name}」`);
             } catch (err) {

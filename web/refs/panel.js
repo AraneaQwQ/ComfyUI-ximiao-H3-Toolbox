@@ -14,6 +14,7 @@ import {
     legacyFallbackViewUrl,
     postDeleteUnreferencedMedia,
     postRemoveCard,
+    retargetProjectEntries,
     syncSavedEntryPaths,
 } from "./ref_storage_sync.js";
 
@@ -997,9 +998,11 @@ export class RefHubPanel {
             fetchJson: (path, options) => this.fetchJson(path, options),
             directReferenceSwitch: true,
             onUse: name => current() && this.switchRefProject(kind, name),
-            onRenamed: (from, to) => {
+            onRenamed: (from, to, data) => {
                 if (!current()) return;
                 if (this.refProject(kind) === from) {
+                    this.doc[kind + "s"] = retargetProjectEntries(
+                        this.doc[kind + "s"], kind, from, to, data?.files?.[kind]);
                     this.doc.ui[`${kind}_project`] = to;
                     this.detachProject(kind);
                 }

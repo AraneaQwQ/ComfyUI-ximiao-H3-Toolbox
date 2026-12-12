@@ -21,6 +21,7 @@ import {
     legacyFallbackViewUrl,
     postDeleteUnreferencedMedia,
     postRemoveCard,
+    retargetProjectEntries,
     syncSavedEntryPaths,
 } from "../refs/ref_storage_sync.js";
 import {
@@ -2452,10 +2453,13 @@ class RefLoaderPanel {
             fetchJson: (path, options) => this.fetchJson(path, options),
             directReferenceSwitch: true,
             onUse: name => !this.disposed && void this.switchProject(name),
-            onRenamed: (from, to) => {
+            onRenamed: (from, to, data) => {
                 if (this.disposed) return;
                 if (this.activeProject === from) {
+                    this.entries = retargetProjectEntries(
+                        this.entries, this.spec.kind, from, to, data?.files?.[this.spec.kind]);
                     this.writeProjectWidget(to);
+                    this.commit(false);
                     this.presetRevision = undefined;
                     this.render();
                     void this.refreshPreset(to);

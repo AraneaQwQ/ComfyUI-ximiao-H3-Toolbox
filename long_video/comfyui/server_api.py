@@ -236,6 +236,7 @@ def _rename_everywhere(project, new_name) -> dict:
             raise ValueError("项目「%s」已存在同名文件夹（%s），请换一个名字。" % (new, scope))
 
     done = []
+    renamed_files = {}
     try:
         if any(scope == "segments" for scope, _ in existing):
             rename_project(old, new)
@@ -245,7 +246,8 @@ def _rename_everywhere(project, new_name) -> dict:
             done.append("uploads")
         for kind, _, _ in refs:
             if any(scope == kind for scope, _ in existing):
-                rename_reference_project(kind, old, new)
+                result = rename_reference_project(kind, old, new)
+                renamed_files[kind] = result.get("files") or {}
                 done.append(kind)
     except Exception:
         for scope in reversed(done):
@@ -259,7 +261,7 @@ def _rename_everywhere(project, new_name) -> dict:
             except Exception:
                 logger.exception("[H3 LVM API] rollback of %s rename failed", scope)
         raise
-    return {"old": old, "name": new, "renamed": done}
+    return {"old": old, "name": new, "renamed": done, "files": renamed_files}
 
 
 def register_h3lvm_routes() -> None:
