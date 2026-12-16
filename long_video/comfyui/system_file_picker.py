@@ -6,15 +6,39 @@ import os
 import platform
 import threading
 
+import folder_paths
+
 from .video_decode import probe_video
 from .video_loader_node import resolve_video_path
 
 logger = logging.getLogger(__name__)
 
 _dialog_lock = threading.Lock()
+_PICKER_DIR_FILE = "h3_lvm_last_picker_dir.txt"
 
 
-def _windows_pick_file():
+def _remembered_directory() -> str:
+    try:
+        path = os.path.join(folder_paths.get_temp_directory(), _PICKER_DIR_FILE)
+        with open(path, "r", encoding="utf-8") as handle:
+            folder = handle.read().strip()
+        return folder if folder and os.path.isdir(folder) else ""
+    except OSError:
+        return ""
+
+
+def _remember_directory(folder: str) -> None:
+    if not folder or not os.path.isdir(folder):
+        return
+    try:
+        path = os.path.join(folder_paths.get_temp_directory(), _PICKER_DIR_FILE)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(folder)
+    except OSError:
+        logger.debug("[H3 LVM] Could not remember picker directory", exc_info=True)
+
+
+def _windows_pick_file(initial_dir: str = ""):
     import tkinter
     from tkinter import filedialog
 
@@ -25,6 +49,7 @@ def _windows_pick_file():
         return filedialog.askopenfilename(
             parent=root,
             title="选择 H3 源视频（只读取路径，不上传）",
+            initialdir=initial_dir or None,
             filetypes=[
                 ("视频文件", "*.mp4 *.mov *.mkv *.avi *.webm *.m4v *.mts *.m2ts *.wmv"),
                 ("所有文件", "*.*"),
@@ -37,19 +62,29 @@ def _windows_pick_file():
 def choose_system_video():
     """Open on the ComfyUI host, then validate the selected absolute path."""
     if platform.system() != "Windows":
-        raise RuntimeError("系统文件选择框目前仅支持 Windows；请使用服务器文件浏览器或粘贴完整路径。")
+        raise RuntimeError("系统文件选择框目前仅支持 Windows；请在手动路径中粘贴完整路径。")
     if not _dialog_lock.acquire(blocking=False):
         raise RuntimeError("系统文件选择框已经打开，请先完成或取消当前选择。")
     try:
-        selected = _windows_pick_file()
+        input_root = os.path.realpath(folder_paths.get_input_directory())
+        initial_dir = _remembered_directory() or (input_root if os.path.isdir(input_root) else "")
+        selected = _windows_pick_file(initial_dir)
         if not selected:
             return {"cancelled": True}
         path = os.path.realpath(resolve_video_path("", selected))
         info = probe_video(path)
+        _remember_directory(os.path.dirname(path))
+        try:
+            inside_input = os.path.commonpath([input_root, path]) == input_root
+        except ValueError:
+            inside_input = False
+        relative = os.path.relpath(path, input_root).replace(os.sep, "/") if inside_input else ""
         return {
             "cancelled": False,
             "path": path,
             "name": os.path.basename(path),
+            "inside_input": inside_input,
+            "relative_path": relative,
             "duration_sec": info.get("duration_sec"),
             "width": info.get("width"),
             "height": info.get("height"),

@@ -78,7 +78,7 @@ function mediaCard({ name, badge, badgeKind = "video", imageUrl, durationText = 
 export function installVideoV3(node, cut) {
     stylesheet("amiaomiao-h3-refs-style", "../refs/refs.css?v=20261207c");
     stylesheet("amiaomiao-h3-ui-theme-style", "../refs/ui_theme.css?v=20261207a");
-    stylesheet("amiaomiao-ahv3", "./video_v3.css?v=20261130a");
+    stylesheet("amiaomiao-ahv3", "./video_v3.css?v=20261216b");
 
     const lifetime = new AbortController();
     const { signal } = lifetime;
@@ -103,17 +103,12 @@ export function installVideoV3(node, cut) {
     const preview = createPreview(signal);
     const clipKind = () => read("asset_kind") || "dual";
     const num = (min, max, step) => ({ numeric: { min, max, step, required: true } });
-    const safe = action => async event => {
-        const control = event.currentTarget;
-        control.disabled = true;
-        try { await action(); } catch (error) { toast(error.message, true); }
-        finally { control.disabled = false; }
-    };
 
     let cards = [], ticket = 0, loading = false, loadError = "";
     let merge = null, confirmId = null, mutating = false;
     let pointerDragCleanup = null;
     let visualMode = () => {};
+    let syncCutSource = () => {};
 
     function cancelPointerDrag() {
         if (!pointerDragCleanup) return;
@@ -181,38 +176,295 @@ export function installVideoV3(node, cut) {
 
     if (cut) {
         // ---- Cutter Left Rail: Source Video, Split Mode & Params, Archive ----
-        const srcGroup = railGroup(railScroll, "源视频输入", "本地路径优先");
-        const srcBox = el("div", "ahv3-param-box");
-        const srcBtns = el("div", "ahv3-param-row ahv3-btn-row");
-        const pickVideoBtn = button("选择视频", "folder-open", safe(async () => {
-            const data = await post(`${LVM}/system_video_picker`, {}, signal);
-            if (!data.cancelled && data.path && !signal.aborted) {
-                preview.close();
-                write("custom_path", data.path);
-                fields.refresh();
-            }
-        }));
-        pickVideoBtn.classList.add("is-primary");
-        const previewSrcBtn = button("预览源视频", "play", safe(async () => {
-            const result = await post(`${LVM}/source_preview`, {
-                video: read("video") || "",
-                custom_path: read("custom_path") || "",
-            }, signal);
-            preview.open(result.name || "源视频", result.proxy_recommended ? "" : result.url, result.proxy_url);
-        }));
-        srcBtns.append(pickVideoBtn, previewSrcBtn);
-        srcBox.append(srcBtns);
+        const srcGroup = railGroup(railScroll, "源视频输入", "Windows 文件选择");
+        const srcMetaEl = srcGroup.metaEl;
 
-        const files = fields.widget("video")?.options?.values;
-        if (Array.isArray(files)) {
-            fieldRow(srcBox, "video", "input 视频", { options: files, fullValue: true, stack: true });
-        } else {
-            fieldRow(srcBox, "video", "input 视频", { wrap: true, stack: true, placeholder: "input 下的相对路径" });
+        const srcCard = el("button", "ahv3-src-card");
+        srcCard.type = "button";
+        srcCard.setAttribute("aria-label", "通过 Windows 文件选择框选择源视频");
+        const srcCardIcon = el("span", "ahv3-src-card-icon");
+        const srcCardInfo = el("span", "ahv3-src-card-info");
+        const srcCardName = el("span", "ahv3-src-card-name", "选择源视频");
+        const srcCardPath = el("span", "ahv3-src-card-path", "调用 Windows 文件选择框");
+        const srcCardPick = el("span", "ahv3-src-pick");
+        srcCardPick.append(icon("folder-open"), el("span", "", "选择"));
+        srcCardInfo.append(srcCardName, srcCardPath);
+        srcCard.append(srcCardIcon, srcCardInfo, srcCardPick);
+        srcGroup.group.append(srcCard);
+
+        const srcPreview = el("div", "ahv3-src-preview is-empty");
+        const srcEmpty = el("div", "ahv3-src-empty");
+        const srcEmptyMark = el("span", "ahv3-src-empty-mark");
+        srcEmptyMark.append(icon("video"));
+        srcEmpty.append(
+            srcEmptyMark,
+            el("strong", "", "尚未选择源视频"),
+            el("span", "", "选择视频后会在节点内直接显示预览"),
+        );
+        const srcVideo = el("video", "ahv3-src-video");
+        srcVideo.controls = srcVideo.playsInline = true;
+        srcVideo.preload = "metadata";
+        srcVideo.hidden = true;
+        const srcTop = el("div", "ahv3-src-top");
+        const srcNameChip = el("span", "ahv3-src-name");
+        const srcExpand = el("button", "ahv3-src-expand");
+        srcExpand.type = "button";
+        srcExpand.title = "大屏预览";
+        srcExpand.setAttribute("aria-label", "大屏预览");
+        srcExpand.append(icon("window-maximize"));
+        srcTop.append(srcNameChip, srcExpand);
+        srcTop.hidden = true;
+        const srcOverlay = el("div", "ahv3-src-overlay", "正在载入原视频预览…");
+        srcOverlay.hidden = true;
+        srcPreview.append(srcEmpty, srcVideo, srcTop, srcOverlay);
+        srcGroup.group.append(srcPreview);
+
+        const compatBar = el("div", "ahv3-src-compat");
+        compatBar.hidden = true;
+        compatBar.append(el("span", "", "当前编码浏览器可能无法播放"));
+        const compatBtn = el("button", "ahv3-src-compat-btn", "生成兼容预览");
+        compatBtn.type = "button";
+        compatBar.append(compatBtn);
+        srcGroup.group.append(compatBar);
+
+        const localBox = el("div", "ahv3-src-local");
+        const localHead = el("button", "ahv3-src-local-head");
+        localHead.type = "button";
+        localHead.setAttribute("aria-expanded", "false");
+        const localCaret = el("span", "ahv3-src-caret", "›");
+        const localDot = el("span", "ahv3-src-local-dot");
+        localDot.hidden = true;
+        const localSummary = el("span", "ahv3-src-local-summary", "手动粘贴路径（可选）");
+        const localTag = el("span", "ahv3-src-local-tag", "已启用");
+        localTag.hidden = true;
+        localHead.append(localCaret, localDot, localSummary, localTag);
+        const localBody = el("div", "ahv3-src-local-body");
+        localBody.hidden = true;
+        const localInput = el("textarea", "ahv3-src-local-input");
+        localInput.rows = 2;
+        localInput.spellcheck = false;
+        localInput.placeholder = "粘贴完整路径，如 C:\\Footage\\clip.mov（留空恢复使用上方所选视频）";
+        localBody.append(
+            localInput,
+            el("span", "ahv3-src-hint", "仅用于系统弹窗不可用或远程环境；留空即恢复使用上方视频。"),
+        );
+        localBox.append(localHead, localBody);
+        srcGroup.group.append(localBox);
+
+        let sourceResult = null;
+        let sourceKey = "";
+        let sourceToken = 0;
+        let compatAttempted = false;
+
+        function setLocalOpen(open) {
+            localBox.classList.toggle("is-open", open);
+            localHead.setAttribute("aria-expanded", String(open));
+            localBody.hidden = !open;
         }
-        fieldRow(srcBox, "custom_path", "本地完整路径（选填）", {
-            wrap: true, stack: true, placeholder: "粘贴完整路径，优先于上方 input 视频",
+
+        function currentSource() {
+            const custom = String(read("custom_path") || "").trim();
+            const video = String(read("video") || "").trim();
+            if (custom) return { key: `local:${custom}`, custom, video: "" };
+            if (video) return { key: `input:${video}`, custom: "", video };
+            return { key: "", custom: "", video: "" };
+        }
+
+        function stopSourcePreview() {
+            sourceToken++;
+            sourceResult = null;
+            sourceKey = "";
+            compatAttempted = false;
+            compatBtn.disabled = false;
+            compatBar.hidden = true;
+            srcOverlay.hidden = true;
+            srcOverlay.classList.remove("is-error");
+            srcTop.hidden = true;
+            srcVideo.hidden = true;
+            srcVideo.pause();
+            srcVideo.removeAttribute("src");
+            srcVideo.load();
+            srcPreview.classList.add("is-empty");
+            srcEmpty.hidden = false;
+        }
+
+        function showSourceOverlay(text, error = false) {
+            srcOverlay.hidden = false;
+            srcOverlay.classList.toggle("is-error", error);
+            srcOverlay.textContent = text;
+        }
+
+        function loadSourcePreview(src, token) {
+            sourceResult = null;
+            compatAttempted = false;
+            compatBtn.disabled = false;
+            compatBar.hidden = true;
+            srcPreview.classList.remove("is-empty");
+            srcEmpty.hidden = true;
+            srcVideo.hidden = false;
+            srcTop.hidden = false;
+            const fallbackName = src.custom
+                ? (src.custom.split(/[\\/]/).pop() || src.custom)
+                : (src.video.split("/").pop() || src.video);
+            srcNameChip.textContent = fallbackName;
+            srcNameChip.title = fallbackName;
+            srcVideo.pause();
+            srcVideo.removeAttribute("src");
+            srcVideo.load();
+            showSourceOverlay("正在载入原视频预览…");
+            post(`${LVM}/source_preview`, { video: src.video, custom_path: src.custom }, signal)
+                .then(result => {
+                    if (signal.aborted || token !== sourceToken) return;
+                    sourceResult = result;
+                    if (result.name) {
+                        srcNameChip.textContent = result.name;
+                        srcNameChip.title = result.name;
+                    }
+                    srcVideo.src = mediaUrl(result.url);
+                    srcVideo.load();
+                })
+                .catch(error => {
+                    if (signal.aborted || token !== sourceToken) return;
+                    showSourceOverlay(error.message || "无法载入原视频预览", true);
+                });
+        }
+
+        function syncSourcePreview(force = false) {
+            const src = currentSource();
+            if (!src.key) {
+                if (sourceKey || !srcPreview.classList.contains("is-empty")) stopSourcePreview();
+                return;
+            }
+            if (!force && src.key === sourceKey) return;
+            stopSourcePreview();
+            sourceKey = src.key;
+            loadSourcePreview(src, sourceToken);
+        }
+
+        function renderSourceSummary() {
+            const src = currentSource();
+            const hasLocal = Boolean(src.custom);
+            const hasSource = Boolean(src.key);
+            const name = hasLocal
+                ? (src.custom.split(/[\\/]/).pop() || src.custom)
+                : src.video ? (src.video.split("/").pop() || src.video) : "";
+            srcCard.classList.toggle("is-empty", !hasSource);
+            srcCardIcon.replaceChildren(icon(hasLocal ? "folder-open" : "video"));
+            srcCardName.textContent = hasSource ? name : "选择源视频";
+            srcCardPath.textContent = hasLocal
+                ? `本机 · ${src.custom}`
+                : src.video ? `input/${src.video}` : "调用 Windows 文件选择框";
+            srcCardPath.classList.toggle("is-local", hasLocal);
+            srcCardPath.title = hasLocal ? src.custom : src.video ? `input/${src.video}` : "";
+            srcCardName.title = hasSource ? name : "";
+            srcCardPick.lastElementChild.textContent = hasSource ? "更换" : "选择";
+            srcCard.title = hasSource
+                ? `点击更换源视频 · 当前：${hasLocal ? src.custom : `input/${src.video}`}`
+                : "点击打开 Windows 文件选择框";
+            srcMetaEl.textContent = hasLocal ? "本机路径优先" : "Windows 文件选择";
+
+            localBox.classList.toggle("is-active", hasLocal);
+            localDot.hidden = !hasLocal;
+            localTag.hidden = !hasLocal;
+            localSummary.classList.toggle("is-mono", hasLocal);
+            localSummary.textContent = hasLocal ? src.custom : "手动粘贴路径（可选）";
+            localSummary.title = hasLocal ? src.custom : "";
+            if (document.activeElement !== localInput) localInput.value = hasLocal ? src.custom : "";
+        }
+
+        let pickerBusy = false;
+        srcCard.addEventListener("click", async () => {
+            if (pickerBusy || srcCard.disabled) return;
+            pickerBusy = true;
+            srcCard.disabled = true;
+            try {
+                const data = await post(`${LVM}/system_video_picker`, {}, signal);
+                if (signal.aborted || data.cancelled || !data.path) return;
+                const options = fields.widget("video")?.options?.values;
+                const knownInput = data.inside_input && data.relative_path
+                    && (!Array.isArray(options) || options.includes(data.relative_path));
+                if (knownInput) {
+                    write("custom_path", "");
+                    write("video", data.relative_path);
+                } else {
+                    write("custom_path", data.path);
+                }
+                setLocalOpen(false);
+                localInput.value = "";
+                syncCutSource(true);
+            } catch (error) {
+                if (!signal.aborted) toast(error.message || "无法通过系统文件选择框选择视频", true);
+            } finally {
+                pickerBusy = false;
+                srcCard.disabled = false;
+            }
         });
-        srcGroup.group.append(srcBox);
+
+        srcVideo.addEventListener("loadeddata", () => {
+            if (!srcVideo.getAttribute("src")) return;
+            srcOverlay.hidden = true;
+            srcOverlay.classList.remove("is-error");
+        });
+        srcVideo.addEventListener("error", () => {
+            if (!srcVideo.getAttribute("src") || signal.aborted) return;
+            if (sourceResult?.proxy_url && !compatAttempted) {
+                compatBtn.disabled = false;
+                compatBar.hidden = false;
+                showSourceOverlay("当前编码浏览器无法直接播放，请生成兼容预览。", true);
+            } else {
+                showSourceOverlay("无法播放这段视频。请确认文件仍在，或重新选择。", true);
+            }
+        });
+        compatBtn.addEventListener("click", async () => {
+            if (!sourceResult?.proxy_url || compatBtn.disabled) return;
+            compatAttempted = true;
+            compatBtn.disabled = true;
+            compatBar.hidden = true;
+            showSourceOverlay("正在生成兼容预览…");
+            try {
+                const result = await post(sourceResult.proxy_url, {}, signal);
+                if (signal.aborted) return;
+                srcVideo.src = mediaUrl(result.url);
+                srcVideo.load();
+            } catch (error) {
+                if (signal.aborted) return;
+                compatAttempted = false;
+                compatBtn.disabled = false;
+                compatBar.hidden = false;
+                showSourceOverlay(error.message || "生成兼容预览失败", true);
+            }
+        });
+        srcExpand.addEventListener("click", () => {
+            if (sourceResult) {
+                preview.open(sourceResult.name || "源视频", sourceResult.url, sourceResult.proxy_url);
+            }
+        });
+        signal.addEventListener("abort", () => {
+            sourceToken++;
+            srcVideo.pause();
+            srcVideo.removeAttribute("src");
+            srcVideo.load();
+        }, { once: true });
+
+        localHead.addEventListener("click", () => setLocalOpen(!localBox.classList.contains("is-open")));
+        localInput.addEventListener("keydown", event => {
+            if (event.key === "Enter" && !event.isComposing) {
+                event.preventDefault();
+                localInput.blur();
+            }
+        });
+        localInput.addEventListener("input", () => {
+            if (/[\r\n]/.test(localInput.value)) localInput.value = localInput.value.replace(/[\r\n]+/g, "");
+        });
+        localInput.addEventListener("change", () => {
+            write("custom_path", localInput.value.trim());
+            syncCutSource(true);
+        });
+
+        syncCutSource = (force = false) => {
+            renderSourceSummary();
+            syncSourcePreview(force);
+        };
 
         const splitGroup = railGroup(railScroll, "裁切方式与参数");
         const choices = el("div", "ahv3-mode-pair");
@@ -924,11 +1176,13 @@ export function installVideoV3(node, cut) {
         controls: () => {
             fields.refresh();
             syncBuildKind();
+            syncCutSource();
         },
         refresh() {
             fields.refresh();
             refreshDensity();
             visualMode();
+            syncCutSource();
             void project.refresh();
             void reload();
         },
