@@ -53,7 +53,42 @@ class ToolboxExtension(ComfyExtension):
         )
 
 
+def _isolate_released_clip(data):
+    # Queued prompts can start before free_memory runs. V1 cache signatures
+    # include extra literal inputs, but only declared inputs reach load_clip.
+    from uuid import uuid4
+    graph = data.get('prompt') if isinstance(data, dict) else None
+    if not isinstance(graph, dict):
+        return data
+
+    def source(link):
+        if isinstance(link, list) and len(link) == 2 and isinstance(link[0], str):
+            node = graph.get(link[0])
+            if isinstance(node, dict):
+                return node
+        return {}
+
+    for node in graph.values():
+        if not isinstance(node, dict) or node.get('class_type') != 'AmiaomiaoH3_ReleaseTextEncoder':
+            continue
+        inputs = node.get('inputs') or {}
+        if not isinstance(inputs, dict):
+            continue
+        enabled = inputs.get('enabled', False)
+        switch = source(enabled)
+        if switch.get('class_type') in ('easy boolean', 'PrimitiveBoolean'):
+            enabled = (switch.get('inputs') or {}).get('value', enabled)
+        if enabled is False or enabled == 0:
+            continue
+        loader = source(inputs.get('clip'))
+        if loader.get('class_type') == 'CLIPLoader' and isinstance(loader.get('inputs'), dict):
+            loader['inputs']['_h3_release_run'] = uuid4().hex
+    return data
+
+
 async def comfy_entrypoint():
+    from server import PromptServer
+    PromptServer.instance.add_on_prompt_handler(_isolate_released_clip)
     migrate_on_startup()
     register_prompt_routes()
     register_clip_bin_routes()
