@@ -16,6 +16,7 @@ import torch
 SPACINGS = ("cosine", "linear", "exponential")
 AUDIO_POLICIES = ("auto", "first_pass", "highres_template")
 SECOND_PASS_AUDIO_SOURCES = ("legacy_policy", "first_pass", "highres_template")
+VIDEO_REF_KINDS = ("video", "video_audio")
 PIXELS_PER_H3_LATENT = 16
 
 
@@ -76,6 +77,23 @@ def clone_conditioning(conditioning):
     return [[item[0], item[1].copy()] for item in conditioning]
 
 
+def filter_video_refs(conditioning):
+    """Clone conditioning and drop video / video_audio minimax_refs, preserving images, audio, and text."""
+    out = clone_conditioning(conditioning)
+    dropped = 0
+    for _tensor, metadata in out:
+        refs = metadata.get("minimax_refs")
+        if not isinstance(refs, list):
+            continue
+        kept = [ref for ref in refs if not (isinstance(ref, dict) and ref.get("kind") in VIDEO_REF_KINDS)]
+        dropped += len(refs) - len(kept)
+        if kept:
+            metadata["minimax_refs"] = kept
+        else:
+            metadata.pop("minimax_refs", None)
+    return out, dropped
+
+
 def check_conditioning_size(positive, target_h, target_w):
     """Every keyframe / reference latent in pass-2 conditioning must be rebuilt at pass-2 size."""
     keyframe_count = ref_count = 0
@@ -108,7 +126,8 @@ def check_conditioning_size(positive, target_h, target_w):
 
 
 def reconcile_two_pass(learned_latent, highres_template, positive, audio_policy="auto",
-                       second_pass_audio_source="legacy_policy", second_pass_audio_strength=0.0):
+                       second_pass_audio_source="legacy_policy", second_pass_audio_strength=0.0,
+                       keep_video_refs=True):
     """Pass-1 values on the pass-2 template (T8 reconcile, same behaviour).
 
     Returns (latent, positive, report dict).
@@ -135,7 +154,10 @@ def reconcile_two_pass(learned_latent, highres_template, positive, audio_policy=
                          "两采的 length 必须相同。")
     if not torch.isfinite(learned_video).all() or not torch.isfinite(learned_audio).all():
         raise ValueError("一采 latent 里有 NaN 或 Inf，无法继续二采。")
-    positive_out = clone_conditioning(positive)
+    if keep_video_refs:
+        positive_out, dropped_video_refs = clone_conditioning(positive), 0
+    else:
+        positive_out, dropped_video_refs = filter_video_refs(positive)
     counts = check_conditioning_size(positive_out, int(learned_video.shape[-2]), int(learned_video.shape[-1]))
 
     template_mask = highres_template.get("noise_mask")
@@ -172,5 +194,6 @@ def reconcile_two_pass(learned_latent, highres_template, positive, audio_policy=
     report = {"video_shape": list(learned_video.shape), "audio_shape": list(selected_audio.shape),
               "audio_source": audio_source, "video_mask_source": video_mask_source,
               "template_has_mask": template_mask is not None, "audio_locked_or_partial": locked_or_partial_audio,
+              "keep_video_refs": bool(keep_video_refs), "dropped_video_refs": dropped_video_refs,
               "conditioning": counts}
     return output, positive_out, report
