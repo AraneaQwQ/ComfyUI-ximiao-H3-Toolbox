@@ -481,6 +481,12 @@ class H3SecondPassPrepare(io.ComfyNode):
                                        "first_pass：锁定一采音频，二采只细化画面。"),
                 io.Float.Input("second_pass_audio_strength", default=0.0, min=0.0, max=1.0, step=0.01, advanced=True,
                                tooltip="只在 second_pass_audio_source 不是 legacy_policy 时生效。0 = 完全锁定所选音频。"),
+                # Appended last: saved workflows restore widget values by position.
+                io.Boolean.Input("keep_video_refs", default=True, display_name="保留参考视频",
+                                 label_on="保留", label_off="过滤",
+                                 tooltip="保留（默认）：二采沿用全部参考素材。\n"
+                                         "过滤：仅从二采条件中移除参考视频（含其原声），保留参考图、独立参考音频和已编码提示词，"
+                                         "不重新编码文本，可明显降低二采 token 数与显存占用（适合一采已定好动作、二采只做高清细化的场景）。"),
             ],
             outputs=[
                 io.Latent.Output(display_name="二采 latent"),
@@ -491,7 +497,8 @@ class H3SecondPassPrepare(io.ComfyNode):
 
     @classmethod
     def execute(cls, upscale_model, first_pass, template, positive, audio_policy="auto",
-                second_pass_audio_source="legacy_policy", second_pass_audio_strength=0.0):
+                second_pass_audio_source="legacy_policy", second_pass_audio_strength=0.0,
+                keep_video_refs=True):
         from comfy_extras.nodes_minimax_h3 import MiniMaxH3LatentUpscaleWithModel
         from .two_pass import nested_parts, reconcile_two_pass
         first_video, _audio = nested_parts(first_pass["samples"], "一采 latent")
@@ -506,7 +513,11 @@ class H3SecondPassPrepare(io.ComfyNode):
                              "请检查二采 Ref2V 是否选了“二采”。")
         upscaled = MiniMaxH3LatentUpscaleWithModel.execute(upscale_model, first_pass, width, height).result[0]
         latent, positive_out, report = reconcile_two_pass(
-            upscaled, template, positive, audio_policy, second_pass_audio_source, second_pass_audio_strength)
+            upscaled, template, positive, audio_policy, second_pass_audio_source, second_pass_audio_strength,
+            keep_video_refs=bool(keep_video_refs))
+        if report["dropped_video_refs"]:
+            logger.info("[H3 二采准备] 已过滤 %d 条参考视频（剩余参考素材 %d 条）。",
+                        report["dropped_video_refs"], report["conditioning"]["refs"])
         report.update(first_pass_size=[src_w, src_h], second_pass_size=[width, height])
         return io.NodeOutput(latent, positive_out, json.dumps(report, ensure_ascii=False))
 
