@@ -1,3 +1,4 @@
+import { studioLayout } from "./studio_layout.js";
 // Panels for「H3 片段选择 v2」and「H3 片段保存 v2」.
 // The picker edits the node's own hidden widgets (project_name, mode,
 // clip_selection, passes and continuation settings), so saved workflows keep their values in place.
@@ -493,7 +494,9 @@ export class ClipPickerPanel {
             const params = this.paramsBlock();
             if (params) this.railScroll.append(params);
         }
-        rail.append(this.railScroll, this.planHud(), this.scaleFooter());
+        const motion = this.fields.get("hold_mode") != null;
+        rail.append(this.railScroll, this.planHud());
+        if (!motion) rail.append(this.scaleFooter());
 
         const main = el("div", "ahc-main");
         const visible = this.visibleClips();
@@ -506,6 +509,7 @@ export class ClipPickerPanel {
         main.append(this.stageScroll);
 
         split.append(rail, main);
+        if (motion) studioLayout(this.root, split, main.firstElementChild, this.scaleFooter().firstElementChild);
         this.root.append(split, this.status);
         this.railScroll.scrollTop = railTop;
         this.stageScroll.scrollTop = stageTop;
@@ -1465,6 +1469,8 @@ export class ClipPickerPanel {
     switchProject(name, selection = LATEST) {
         this.batch = false;
         this.marked.clear();
+        this.beforeClick = null;
+        this.lastRun = null;
         this.fields.set("project_name", name);
         this.fields.set("clip_selection", selection);
         this.clearRefine();

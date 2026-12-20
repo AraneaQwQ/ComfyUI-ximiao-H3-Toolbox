@@ -1,3 +1,4 @@
+import { advanced, studioLayout } from "../refs/studio_layout.js";
 import { app } from "../../../scripts/app.js";
 import { api } from "../../../scripts/api.js";
 import { addPanel } from "./dom_panel.js";
@@ -626,7 +627,8 @@ export function installVideoV3(node, cut) {
             fullSeg: true,
             stack: true,
         });
-        fieldRow(paramBox, "fps", "基准帧率", num(1, 240, 0.001));
+        const more = el("div", "ahv3-param-box");
+        fieldRow(more, "fps", "基准帧率", num(1, 240, 0.001));
         fieldRow(paramBox, "playback_speed", "恢复原速", {
             options: SPEED.map(([val, label]) => [
                 val,
@@ -637,11 +639,11 @@ export function installVideoV3(node, cut) {
             ...num(0.1, 1, 0.1),
             show: () => read("playback_speed") === "custom",
         });
-        fieldRow(paramBox, "output_name", "输出文件名（选填）", {
+        fieldRow(more, "output_name", "输出文件名（选填）", {
             stack: true,
             placeholder: "留空自动命名（项目_段数_时间.mp4）",
         });
-        paramGroup.group.append(paramBox);
+        paramGroup.group.append(paramBox, advanced(root, "join", "高级设置 · 帧率与文件名", more));
 
         visualMode = () => {
             subtitleEl.textContent = clipKind() === "single" ? "单采片段" : "双采片段";
@@ -782,7 +784,9 @@ export function installVideoV3(node, cut) {
         reportBox.hidden = true;
 
         dock.append(dockHead, filmPlayer, dockActs, reportBox);
-        rail.insertBefore(dock, railFoot);
+        railScroll.append(dock);
+        studioLayout(root, rail.parentElement, stageTop, railFoot.firstElementChild);
+        railFoot.remove();
 
         filmPlayer.addEventListener("error", () => toast("无法内联播放成片，可点大屏或下载后查看。", true));
         signal.addEventListener("abort", () => {
@@ -799,6 +803,11 @@ export function installVideoV3(node, cut) {
             liveDot.hidden = false;
             filmPlayer.hidden = false;
             dockActs.hidden = false;
+            requestAnimationFrame(() => {
+                if (signal.aborted || !dock.isConnected) return;
+                const scroller = rail.scrollHeight > rail.clientHeight ? rail : railScroll;
+                scroller.scrollTop = scroller.scrollHeight;
+            });
             filmHud.textContent = `${data.frames} 帧 · ${Number(data.seconds).toFixed(2)} 秒`;
             filmHud.classList.add("is-ready");
             downloadLink.href = href;
@@ -1051,7 +1060,7 @@ export function installVideoV3(node, cut) {
 
     function appendBuild(card, state) {
         const id = String(card.clip_id);
-        const index = state.joinIds.indexOf(id);
+        const index = state.joinIndex.get(id) ?? -1;
         const excluded = state.excluded.has(id);
         const name = card.shot_tag || "镜头";
         const video = card.join_video_url ?? (card.join_has_video === false ? "" : card.video_url);
@@ -1200,11 +1209,13 @@ export function installVideoV3(node, cut) {
         } else {
             const state = orderState();
             state.namesById = new Map(cards.map(card => [String(card.clip_id), card.shot_tag]));
-            const included = state.deck.filter(card => state.joinIds.includes(String(card.clip_id)));
+            state.joinIndex = new Map(state.joinIds.map((id, index) => [id, index]));
+            const included = state.deck.filter(card => state.joinIndex.has(String(card.clip_id)));
             const seconds = included.reduce((total, card) => total + Number(card.video_duration_seconds || 0), 0);
             summaryPill.textContent = `${included.length} / ${cards.length} 段参与${seconds ? ` · ${seconds.toFixed(2)}s` : ""}`;
             if (restoreAllBtn) {
                 const offCount = state.excluded.size;
+                if (offCount) summaryPill.textContent += " · 排除 " + offCount + " 段";
                 restoreAllBtn.hidden = offCount === 0;
                 if (offCount > 0) restoreAllBtn.lastElementChild.textContent = `恢复全部 (${offCount})`;
             }

@@ -1,3 +1,4 @@
+import { studioLayout } from "./studio_layout.js";
 import {
     LIMITS, KIND_NAMES, PURPOSES, VIDEO_SIZES, UPLOAD_ROOT, customVideoSide, decodedVideoSize, planImageSize, parseDocument, serializeDocument,
     assignLabels, soundtrackLabels, manifestText, addCards, removeCard, placeCard, splitCards, activeCount, setAllSkip, clearCards,
@@ -367,6 +368,7 @@ export class RefHubPanel {
         main.append(this.body);
 
         split.append(rail, main);
+        if (!this.advanced) studioLayout(this.root, split, main.firstElementChild, railFoot.querySelector(".hub-scale-row"));
         this.status = el("div", "ahr-toast");
         this.status.setAttribute("role", "status");
         this.root.append(split, this.status);
@@ -1137,7 +1139,8 @@ export class RefHubPanel {
         this.presetLoading.add(loadKey);
         try {
             const data = await this.readRefProject(kind, binding.project);
-            if (this.disposed) return;
+            const current = this.projectBinding(kind);
+            if (this.disposed || current?.project !== binding.project || current.revision !== binding.revision) return;
             this.presetRefs.set(kind, {
                 project: binding.project,
                 revision: data.revision,
