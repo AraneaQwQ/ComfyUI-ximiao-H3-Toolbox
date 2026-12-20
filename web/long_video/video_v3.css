@@ -1694,3 +1694,66 @@
 @media (prefers-reduced-motion: reduce) {
     .ahr.ahv3 * { transition: none !important; }
 }
+
+/* Cutter only. Keep the builder and its film dock unchanged. */
+.ahr.ahv3-cutter .ahv3-grip { display: none; }
+@container (min-width: 681px) {
+    .ahr.ahv3-cutter .ahv3-split {
+        grid-template-columns: min(47%, var(--cut-width, clamp(360px, 33cqw, 420px))) 7px minmax(0, 1fr);
+    }
+    .ahr.ahv3-cutter .ahv3-grip {
+        display: block;
+        cursor: col-resize;
+        touch-action: none;
+        background: linear-gradient(var(--ahr-muted), var(--ahr-muted)) center / 2px 32px no-repeat;
+    }
+    .ahr.ahv3-cutter .ahv3-grip:hover { background-color: #42cbb52b; }
+}
+.ahr.ahv3-cutter .ahv3-scale-row { flex: 0 1 204px; }
+.ahr.ahv3-cutter .ahv3-rail-scroll > :not([hidden]) ~ :not([hidden]) {
+    margin-top: 10px;
+    padding-top: 10px;
+}
+.ahr.ahv3-cutter .ahv3-folded > :not(.ahv3-eyebrow, .ahv3-rail-label) { display: none !important; }
+.ahr.ahv3-cutter .ahv3-fold {
+    margin-left: auto;
+    color: var(--ahr-muted);
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+    font-size: 17px;
+    line-height: 18px;
+    width: 26px;
+}
+.ahr.ahv3-cutter .ahv3-pair, .ahr.ahv3-cutter .ahv3-presets {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.ahr.ahv3-cutter .ahv3-pair .ahv3-param-row { min-width: 0; border: 0; }
+.ahr.ahv3-cutter .ahv3-pair .ahv3-param-label-wrap { flex-direction: column; align-items: stretch; gap: 4px; }
+.ahr.ahv3-cutter .ahv3-pair .ahv3-ctl { width: 100%; min-width: 0; max-width: none; }
+.ahr.ahv3-cutter .ahv3-size { border-block: 1px solid var(--v3-line); }
+.ahr.ahv3-cutter .ahv3-presets {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 5px;
+    padding: 9px 9px 2px;
+}
+.ahr.ahv3-cutter .ahv3-presets button {
+    border-radius: 6px;
+    border: 1px solid var(--v3-line);
+    background: #101522;
+    color: #ced7e7;
+    cursor: pointer;
+    padding: 5px 0;
+    font: inherit;
+    font-size: 12px;
+}
+.ahr.ahv3-cutter .ahv3-presets button:hover { border-color: #47c8b6; }
+.ahr.ahv3-cutter .ahv3-presets button[aria-pressed=true] {
+    background: #123735;
+    color: #61e0cb;
+    border-color: #38bfa9;
+}
+.ahr.ahv3-cutter .ahv3-presets button:disabled { opacity: .5; cursor: default; }
+.ahr.ahv3-cutter .ahv3-size-hint { padding: 0 9px 8px; font-size: 12px; color: var(--ahr-muted); }
+.ahr.ahv3-cutter .ahv3-size-title { padding: 8px 9px 0; font-size: 12px; color: var(--ahr-muted); }

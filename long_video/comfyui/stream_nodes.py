@@ -74,7 +74,18 @@ def _playback_metadata(info, speed, speed_option, motion_context_frames, smart=F
     return metadata
 
 
-def _target_size(info, scale_percent):
+def _target_size(info, scale_percent, target_short_edge=0, allow_upscale=False):
+    if target_short_edge:
+        width, height = info["width"], info["height"]
+        short = min(width, height)
+        edge = target_short_edge if allow_upscale else min(short, target_short_edge)
+        if edge < 2:
+            raise ValueError("目标短边至少需要 2 像素")
+        # Same even rounding as WorkingVideoConfig, without percentage truncation.
+        def even(side):
+            return ((side * edge // short) + 1) // 2 * 2
+        return even(width), even(height)
+
     working = WorkingVideoConfig(
         target_fps=TARGET_FPS,
         scale_percent=scale_percent if scale_percent < 100.0 else None,
@@ -273,11 +284,12 @@ class H3LongVideoManagerV2(_V2Schema, io.ComfyNode):
     def execute(cls, video, custom_path, segment_duration, motion_context_frames, segment_id,
                 scale_percent=100.0, align_to_h3_grid=True, project_name=DEFAULT_PROJECT,
                 save_enabled=True, save_preview_mp4=False, save_dtype="int8",
-                playback_speed="1.0x", playback_speed_custom=1.0):
+                playback_speed="1.0x", playback_speed_custom=1.0,
+                target_short_edge=0, allow_upscale=False):
         path = resolve_video_path(video, custom_path)
         speed = parse_playback_speed(playback_speed, playback_speed_custom)
         info = probe_video(path)
-        target_size = _target_size(info, scale_percent)
+        target_size = _target_size(info, scale_percent, target_short_edge, allow_upscale)
         slice_frames = fixed_slice_frames(
             compute_segment_duration_frames(segment_duration, TARGET_FPS), align_to_h3_grid)
         playback_stats = {}
@@ -320,7 +332,8 @@ class H3SmartSplitV2(_V2Schema, io.ComfyNode):
     def execute(cls, video, custom_path, detection_sensitivity, motion_context_frames, segment_id,
                 scale_percent=100.0, project_name=DEFAULT_PROJECT, save_enabled=True,
                 save_preview_mp4=False, save_dtype="int8",
-                playback_speed="1.0x", playback_speed_custom=1.0):
+                playback_speed="1.0x", playback_speed_custom=1.0,
+                target_short_edge=0, allow_upscale=False):
         path = resolve_video_path(video, custom_path)
         speed = parse_playback_speed(playback_speed, playback_speed_custom)
         info = probe_video(path)
@@ -335,7 +348,7 @@ class H3SmartSplitV2(_V2Schema, io.ComfyNode):
         context = int(motion_context_frames)
         segments = build_smart_segments(total, cuts, context)
         assert_lossless(segments, total)
-        target_size = _target_size(info, scale_percent)
+        target_size = _target_size(info, scale_percent, target_short_edge, allow_upscale)
         frames = iter_slowed_frames(
             iter_video_frames(path, target_size=target_size, source_info=info), speed)
         batches = iter_smart_segment_batches(frames, segments, context)
@@ -370,6 +383,9 @@ class H3VideoCutterV3(_V2Schema, io.ComfyNode):
                 next(field for field in smart.inputs if field.id == "detection_sensitivity"),
                 io.Combo.Input("motion_context_frames", options=["auto", "0", "5", "22", "39", "56"],
                                default="auto"),
+                # Append only. Zero preserves the original scale_percent workflow.
+                io.Int.Input("target_short_edge", optional=True, default=0, min=0, max=16384, step=2),
+                io.Boolean.Input("allow_upscale", optional=True, default=True),
             ],
             outputs=[],
         )
@@ -381,6 +397,7 @@ class H3VideoCutterV3(_V2Schema, io.ComfyNode):
                 save_preview_mp4=True, **settings):
         if split_mode not in ("fixed", "smart"):
             raise ValueError("未知的 H3 视频裁切模式。")
+        settings.setdefault("allow_upscale", True)
         smart = split_mode == "smart"
         context = ("0" if smart else "22") if motion_context_frames == "auto" else motion_context_frames
         has_encoder = bool(save_preview_mp4 and shutil.which("ffmpeg"))

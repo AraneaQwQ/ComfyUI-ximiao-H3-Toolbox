@@ -78,7 +78,7 @@ function mediaCard({ name, badge, badgeKind = "video", imageUrl, durationText = 
 export function installVideoV3(node, cut) {
     stylesheet("amiaomiao-h3-refs-style", "../refs/refs.css?v=20261207c");
     stylesheet("amiaomiao-h3-ui-theme-style", "../refs/ui_theme.css?v=20261207a");
-    stylesheet("amiaomiao-ahv3", "./video_v3.css?v=20261216b");
+    stylesheet("amiaomiao-ahv3", "./video_v3.css?v=20261220c");
 
     const lifetime = new AbortController();
     const { signal } = lifetime;
@@ -125,6 +125,7 @@ export function installVideoV3(node, cut) {
 
     // ==================== LEFT CONTROL RAIL ====================
     let buildKindSeg = null;
+    let syncSize = () => {};
     let syncBuildKind = () => {};
     if (!cut) {
         buildKindSeg = el("div", "ahv3-seg");
@@ -291,7 +292,8 @@ export function installVideoV3(node, cut) {
         function showSourceOverlay(text, error = false) {
             srcOverlay.hidden = false;
             srcOverlay.classList.toggle("is-error", error);
-            srcOverlay.textContent = text;
+            srcOverlay.title = error ? text : "";
+            srcOverlay.textContent = error && text.length > 35 ? "源视频无法读取 · 悬停查看详情" : text;
         }
 
         function loadSourcePreview(src, token) {
@@ -496,7 +498,10 @@ export function installVideoV3(node, cut) {
             options: [["low", "低"], ["medium", "中（推荐）"], ["high", "高"]],
             show: () => !fixed(),
         });
-        const overlap = fieldRow(splitBox, "motion_context_frames", "接续重叠", {
+        const pair = el("div", "ahv3-pair");
+        pair.append(...splitBox.children);
+        splitBox.append(pair);
+        const overlap = fieldRow(pair, "motion_context_frames", "接续重叠", {
             options: [
                 ["auto", "默认（22帧）"],
                 ["0", "0 帧"],
@@ -506,13 +511,73 @@ export function installVideoV3(node, cut) {
                 ["56", "56 帧"],
             ],
         });
-        fieldRow(splitBox, "scale_percent", "画面缩放（%）", num(10, 100, 1));
+        const sizeBox = el("div", "ahv3-size");
+        const modes = el("div", "ahv3-presets");
+        modes.setAttribute("role", "group");
+        modes.setAttribute("aria-label", "输出分辨率（短边）");
+        sizeBox.append(el("div", "ahv3-size-title", "输出分辨率 · 短边等比缩放"));
+        const sizeHint = el("div", "ahv3-size-hint");
+        sizeBox.append(modes);
+        splitBox.append(sizeBox);
+        const edge = () => Number(read("target_short_edge")) || 0;
+        const linked = name => node.inputs?.some(port => port.name === name && port.link != null);
+        const presets = [360, 480, 540, 720, 1080];
+        let custom = false, percentSelected = false;
+        const percent = fieldRow(sizeBox, "scale_percent", "缩放比例（%）", {
+            ...num(10, 100, 1), show: () => !edge(), change: () => syncSize(),
+        });
+        const pixels = fieldRow(sizeBox, "target_short_edge", "短边（像素）", {
+            ...num(2, 16384, 2), show: () => !!edge() && (custom || !presets.includes(edge())),
+            change: () => syncSize(),
+        });
+        sizeBox.append(sizeHint);
+        for (const value of ["原始", ...presets, "自定义", "百分比"]) {
+            const btn = el("button", "", typeof value === "number" ? value + "p" : value);
+            btn.type = "button";
+            btn.addEventListener("click", () => {
+                custom = value === "自定义";
+                percentSelected = value === "百分比";
+                if (value === "原始") write("scale_percent", 100);
+                write("target_short_edge", custom ? edge() || 480 : Number(value) || 0);
+                fields.refresh();
+                syncSize();
+                if (custom) pixels.select();
+                if (value === "百分比") percent.select();
+            });
+            modes.append(btn);
+        }
+        syncSize = () => {
+            const target = edge();
+            const pct = Number(read("scale_percent") ?? 100);
+            const active = target ? (custom || !presets.includes(target) ? "自定义" : target + "p")
+                                  : pct === 100 && !percentSelected ? "原始" : "百分比";
+            for (const btn of modes.children) {
+                btn.setAttribute("aria-pressed", String(btn.textContent === active));
+                btn.disabled = fields.isLocked("target_short_edge", {}) ||
+                    (btn.textContent === "原始" && linked("scale_percent"));
+            }
+            const w = srcVideo.videoWidth, h = srcVideo.videoHeight;
+            if (linked("target_short_edge") || linked(target ? "allow_upscale" : "scale_percent")) {
+                sizeHint.textContent = "由上游输入决定输出尺寸";
+            } else if (!w || !h || compatAttempted || !srcVideo.getAttribute("src")) {
+                sizeHint.textContent = target ? "按原片短边等比缩放 · 执行时确认尺寸" : "载入原片后显示输出尺寸";
+            } else {
+                const short = Math.min(w, h);
+                const goal = read("allow_upscale") ? target : Math.min(short, target);
+                const even = side => Math.ceil(Math.floor(target ? side * goal / short : side * pct / 100) / 2) * 2;
+                sizeHint.textContent = w + "×" + h + " → " + even(w) + "×" + even(h) +
+                    " · " + (target ? +(100 * goal / short).toFixed(2) : pct) + "%" +
+                    (target > goal ? "（未放大）" : "");
+            }
+        };
+        for (const event of ["loadedmetadata", "emptied", "error"]) {
+            srcVideo.addEventListener(event, syncSize, { signal });
+        }
         fieldRow(splitBox, "playback_speed", "切片慢放", { options: SPEED });
         fieldRow(splitBox, "playback_speed_custom", "自定义慢放", {
             ...num(0.1, 1, 0.1),
             show: () => read("playback_speed") === "custom",
         });
-        fieldRow(splitBox, "align_to_h3_grid", "对齐 H3 帧数网格", { toggle: true, show: fixed });
         splitGroup.group.append(splitBox);
 
         visualMode = () => {
@@ -526,8 +591,13 @@ export function installVideoV3(node, cut) {
             subtitleEl.textContent = isFixed ? "定长裁切 · 24fps" : "智能分镜 · 24fps";
         };
 
-        const archiveGroup = railGroup(railScroll, "归档与预览");
+        const archiveGroup = railGroup(railScroll, "高级设置");
         const archiveBox = el("div", "ahv3-param-box");
+        archiveGroup.group.classList.add("ahv3-folded");
+        fieldRow(archiveBox, "allow_upscale", "允许放大小尺寸视频", {
+            toggle: true, change: () => syncSize(),
+        });
+        fieldRow(archiveBox, "align_to_h3_grid", "对齐 H3 帧数网格", { toggle: true, show: fixed });
         fieldRow(archiveBox, "save_preview_mp4", "生成 MP4 预览", { toggle: true });
         fieldRow(archiveBox, "save_dtype", "存盘精度", {
             segments: [["int8", "int8"], ["fp16", "fp16"]],
@@ -614,6 +684,40 @@ export function installVideoV3(node, cut) {
         stageTopRight.append(restoreAllBtn, specialBtn, refreshBtn);
     }
     stageTop.append(stageTopLeft, stageTopRight);
+    if (cut) {
+        root.classList.add("ahv3-cutter");
+        stageTop.insertBefore(railFoot.firstElementChild, stageTopRight);
+        railFoot.remove();
+        const split = rail.parentElement;
+        const handle = el("div", "ahv3-grip");
+        handle.title = "拖动调整侧栏 · 双击恢复自动宽度";
+        split.insertBefore(handle, stage);
+        handle.addEventListener("pointerdown", e => {
+            e.stopPropagation();
+            handle.setPointerCapture(e.pointerId);
+        });
+        handle.addEventListener("pointermove", e => {
+            if (!handle.hasPointerCapture(e.pointerId)) return;
+            const rect = split.getBoundingClientRect();
+            const x = (e.clientX - rect.left) * split.clientWidth / rect.width;
+            split.style.setProperty("--cut-width", Math.max(320, Math.min(480, x)) + "px");
+        });
+        handle.addEventListener("dblclick", () => split.style.removeProperty("--cut-width"));
+        for (const head of railScroll.querySelectorAll(".ahv3-eyebrow, .ahv3-rail-label")) {
+            const toggle = el("button", "ahv3-fold", "⌄");
+            toggle.type = "button";
+            toggle.title = "折叠或展开" + head.firstElementChild.textContent;
+            const collapsed = head.parentElement.classList.contains("ahv3-folded");
+            toggle.setAttribute("aria-expanded", String(!collapsed));
+            toggle.textContent = collapsed ? "›" : "⌄";
+            toggle.addEventListener("click", () => {
+                const closed = head.parentElement.classList.toggle("ahv3-folded");
+                toggle.setAttribute("aria-expanded", String(!closed));
+                toggle.textContent = closed ? "›" : "⌄";
+            });
+            head.append(toggle);
+        }
+    }
 
     const banners = el("div", "ahv3-banners");
     const warningBanner = cut ? el("div", "ahv3-banner is-error") : null;
@@ -1177,10 +1281,12 @@ export function installVideoV3(node, cut) {
             fields.refresh();
             syncBuildKind();
             syncCutSource();
+            syncSize();
         },
         refresh() {
             fields.refresh();
             refreshDensity();
+            syncSize();
             visualMode();
             syncCutSource();
             void project.refresh();
