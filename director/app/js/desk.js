@@ -242,7 +242,7 @@
     const s = S(); if (!s) return;
     if (!M.seg(s, s.ui.seg)) s.ui.seg = M.segments(s)[0]?.id;
     const ta = document.activeElement?.matches?.("#editor textarea, #editor .ed-title input");
-    renderSide(true); renderInspector(); renderQueue();
+    renderSide(true); renderInspector(true); renderQueue();
     if (!ta) DT.editor.render(); else DT.editor.refreshState?.();
     DT.views.refreshBoard();
     DT.pop.reflow();
@@ -253,7 +253,7 @@
     const s = S(); if (!s) return;
     const g = cur(), st = g ? `${g.id}:${M.status(s, g)}:${g.cover}:${DT.sync.recovery(s,g)?.raw.state || ""}` : "";
     renderSide(true); renderQueue();
-    if (st !== lastSt) { lastSt = st; renderInspector(); if (!document.activeElement?.matches?.("#editor textarea, #editor .ed-title input")) DT.editor.render(); else DT.editor.refreshState?.(); }
+    if (st !== lastSt) { lastSt = st; renderInspector(true); if (!document.activeElement?.matches?.("#editor textarea, #editor .ed-title input")) DT.editor.render(); else DT.editor.refreshState?.(); }
     DT.views.refreshBoard();
     const qp = DT.pop.el(); if (qp?._redraw) qp._redraw();
     paintLive();
@@ -447,7 +447,11 @@
       if (t.closest("[data-off]")) { DT.pop.close(); setView("board"); return; }
       const a = t.closest("[data-ca]"), el = t.closest("[data-card]");
       if (a) { e.stopPropagation(); cardAction(a.dataset.ca, g, a.closest("[data-card]").dataset.card); return; }
-      if (el) { ui.inspect = el.dataset.card; renderInspector(); box.querySelectorAll(".pcard").forEach((x) => x.classList.toggle("is-focus", x === el)); }
+      if (el) {
+        const picked = M.card(s, el.dataset.card);
+        if (picked?.virtual || picked?.pending) return;
+        if (g.job==="running" && g.id===cur()?.id) ui.previewDuringRun = g.id;
+        ui.inspect = el.dataset.card; renderInspector(); box.querySelectorAll(".pcard").forEach((x) => x.classList.toggle("is-focus", x === el)); }
     });
     body.addEventListener("dblclick", (e) => { const el = e.target.closest("[data-card]"); if (el) cardAction("cover", g, el.dataset.card); });
     body.addEventListener("contextmenu", (e) => { const el = e.target.closest("[data-card]"); if (!el) return; e.preventDefault(); DT.menu.show(cardMenu(g, el.dataset.card), e.clientX, e.clientY,el); });
@@ -461,7 +465,11 @@
       e.stopPropagation();
     });
     const pop = DT.pop.open(anchor, body, { side: "right", cls: "is-stack", find: () => $(`#side [data-stack="${gid}"]`),
-      onClose: () => { ui.inspect = null; renderInspector(); } });
+      onClose: () => {
+        // A click on the inspector closes this popover before playback starts.
+        if (pinnedVersion(s,g)) return;
+        ui.inspect = null; renderInspector();
+      } });
     const stamp = () => { const j = DT.sync.recovery(s,M.seg(s,gid)); return j && j.id + j.raw.state; };
     const initial = stamp();
     if (pop) pop._redraw = () => {
@@ -994,6 +1002,18 @@
       btn.setAttribute("aria-label",btn.dataset.baseLabel+(side?" · "+side:""));
     });
   }
+  function refineSizeHint(s, g, c, parent) {
+    if (c.stage !== "draft" || c.pending || c.imported) return "";
+    const valid = a => Array.isArray(a) && a.length === 2 && a.every(n => Number.isInteger(n) && n > 0);
+    const scale = Number(M.settings(s,g).upscale);
+    if (!valid(c.size1) || !Number.isFinite(scale) || scale <= 0) return "";
+    const target = c.size1.map(n => M.snap(n * scale)).join("×");
+    const previous = valid(parent?.size2) && parent.size2.join("×");
+    const label = s.rules?.picture ? "全剧倍率" : "倍率";
+    const hint = `<div class="ir-kv" data-refine-size><span>预计精修</span><span>${c.size1.join("×")} · ${label} ${scale}× → ${target}</span></div>`;
+    return previous && previous !== target ? hint + `<div class="notice" data-size-conflict><i class="pi pi-exclamation-triangle"></i><div>上游精修为 ${previous}，与预计尺寸不一致。请核对${s.rules?.picture ? "全剧生成设置中的" : ""}精修倍率。</div></div>` : hint;
+  }
+
   function versionStrip(s,g,c) {
     const list = M.stack(s,g);
     if (!list.length && !c) return "";
@@ -1002,10 +1022,11 @@
     const available=current>=0 && canAdopt(c) && main!==current;
     const affected=available?M.downstream(s,g).length:0;
     const auto=affected && DT.data.prefs.autoRegen;
-    const viewing = current>=0 ? "查看 V"+(current+1) : c ? "查看旧分支" : "待选择";
+    const viewing = !c && g.job==="running" ? "实时预览" : current>=0 ? "查看 V"+(current+1) : c ? "查看旧分支" : "待选择";
     return `<section class="quick-versions" data-segment="${esc(g.id)}">
       <header><strong>当前路线 · ${list.length} 版</strong>
-      <button class="btn sm" data-act="back-cover" ${main<0||main===current?"disabled":""}>${main<0?"暂无正片":(main===current?"✓ 正片":"回到正片")+" V"+(main+1)}</button></header>
+      ${g.job==="running" && c ? '<button class="btn sm" data-act="return-live"><i class="pi pi-video"></i> 返回实时预览</button>' :
+      `<button class="btn sm" data-act="back-cover" ${main<0||main===current?"disabled":""}>${main<0?"暂无正片":(main===current?"✓ 正片":"回到正片")+" V"+(main+1)}</button>`}</header>
       <div class="version-track" role="group" aria-label="切换查看版本">${list.map((v,i)=>{
         const failed=v.stage==="failed" && v.jobId;
         const stage=DT.sync.recoveryCard(v)?DT.sync.recoveryLabel(DT.sync.recoveryCard(v)):failed?"查看错误":v.pending?"生成中":v.virtual||v.missing||v.stage==="failed"?"不可用":v.stage==="final"?"精修":"草稿";
@@ -1032,7 +1053,8 @@
       if(v.id===ui.ab.left) ui.ab.left=ui.ab.right;
       ui.ab.right=v.id;
     }
-    ui.inspect=v.id===g.cover?null:v.id;
+    ui.inspect=v.id===g.cover && g.job!=="running" ? null : v.id;
+    if (g.job==="running") ui.previewDuringRun = g.id;
     renderInspector();
     const next=$('#insp [data-version-id][aria-pressed="true"]');
     if (next && start!=null && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -1050,9 +1072,15 @@
     items[items.indexOf(b)+(e.key==="ArrowRight"?1:-1)]?.click();
   },true);
 
-  function renderInspector() {
+  function pinnedVersion(s,g) {
+    if (!g || s !== S() || cur()?.id !== g.id || ui.previewDuringRun !== g.id) return null;
+    const card = M.card(s,ui.inspect);
+    return card?.seg === g.id && card.video && !card.virtual && !card.missing ? card : null;
+  }
+
+  function renderInspector(passive = false) {
     const previous=document.activeElement?.closest?.("#insp .quick-versions");
-    drawInspector();
+    drawInspector(passive === true);
     const next=$('#insp [data-version-id][aria-pressed="true"]');
     if (!next) return;
     const row=next.closest(".version-track");
@@ -1060,17 +1088,22 @@
     if (previous?.dataset.segment===cur()?.id) next.focus({preventScroll:true});
   }
 
-  function drawInspector() {
+  function drawInspector(passive) {
     const s = S(), g = cur(), el = $("#insp");
     if (!el || !g) return;
     resetSideFoldBeforeRender("right", el);
-    el.querySelectorAll(".player").forEach((p) => p._player?.destroy());
-    el.querySelectorAll(".vc").forEach((v) => v._compare?.destroy());
-    clearLive(el.querySelector("#livePanel"));
+    const pinned = pinnedVersion(s,g);
+    if (ui.previewDuringRun && !pinned) ui.inspect = ui.previewDuringRun = null;
     const st0 = M.status(s, g);
-    // A segment that is generating shows the live panel, even when it already has a cover (§5.16).
-    const showLive = DT.live && st0 === "running" && !ui.inspect;
+    const showLive = st0 === "running" && !ui.inspect;
     const c = showLive ? null : M.card(s, ui.inspect) || M.cover(s, g);
+    const player = el.querySelector("#inspPlayer");
+    const keep = passive && pinned && player?.dataset.source === pinned.video &&
+      el.dataset.card === pinned.id && player.querySelector(".player video") &&
+      (!DT.live || pinned._rec || pinned._recError);
+    if (!keep) el.querySelectorAll(".player").forEach(p => p._player?.destroy());
+    el.querySelectorAll(".vc").forEach(v => v._compare?.destroy());
+    clearLive(el.querySelector("#livePanel"));
     const options=c?.video?abSources(s,g):[];
     const readyAB=options.length>=2 && options.some(x=>x.id===c?.id);
     if(ui.pmode==="ab" && (!readyAB || (ui.ab && (ui.ab.seg!==g.id||ui.ab.series!==s.id)))) {
@@ -1084,7 +1117,7 @@
     if (!c) {
       const st = st0;
       // Empty states always offer the next step (§4.9).
-      el.innerHTML = `${head}<div class="insp-body" id="inspBody">${showLive?"":versionStrip(s,g,c)}<div class="insp-empty">
+      el.innerHTML = `${head}<div class="insp-body" id="inspBody">${versionStrip(s,g,c)}<div class="insp-empty">
         ${st === "running" ? (DT.live ? `<div class="live" id="livePanel"></div>` : `<i class="pi pi-spinner pi-spin"></i><p>正在生成 · 精修阶段 42%</p><div class="bar"><i style="width:42%"></i></div>`)
           : DT.sync.recovery(s,g) ? `<i class="pi pi-question-circle"></i><p>${DT.sync.recoveryLabel(DT.sync.recovery(s,g))}</p>`
           : st === "queued" ? `<i class="pi pi-clock"></i><p>排队中，等上一段完成后开始</p>`
@@ -1095,7 +1128,7 @@
       if (st === "running") paintLive();
       return;
     }
-    if (c.virtual) { el.innerHTML = `${head}<div class="insp-body" id="inspBody">${showLive?"":versionStrip(s,g,c)}<div class="insp-empty">${c.pending ? `<i class="pi pi-clock"></i><p>这张卡还在生成</p>` : failHtml(s, g)}</div></div>${rail}`; el.dataset.card = ""; return; }
+    if (c.virtual) { el.innerHTML = `${head}<div class="insp-body" id="inspBody">${versionStrip(s,g,c)}<div class="insp-empty">${c.pending ? `<i class="pi pi-clock"></i><p>这张卡还在生成</p>` : failHtml(s, g)}</div></div>${rail}`; el.dataset.card = ""; return; }
     if (DT.live && !c._rec && !c.missing) {
       if (!c._recError) {
         el.innerHTML = `${head}<div class="insp-body" id="inspBody">${versionStrip(s,g,c)}<div class="insp-player"><div class="skel" style="aspect-ratio:${c.size1 ? `${c.size1[1]}/${c.size1[0]}` : "9/16"}"></div></div><div class="skel skel-line"></div><div class="skel skel-block"></div></div>${rail}`;
@@ -1195,7 +1228,7 @@
     const gLines = new Set(g.prompt.split("\n"));
     const promptHtml = lines.map((ln) => `<span class="pl${diffP && !gLines.has(ln) ? " is-diff" : ""}">${hlPrompt(ln) || " "}</span>`).join("\n");
     const recOpen = !!ui.recOpen;
-    el.innerHTML = `${head}<div class="insp-body" id="inspBody">
+    const markup = `${head}<div class="insp-body" id="inspBody">
       ${versionStrip(s,g,c)}
 
       <div class="clip-actions">${c.video ? `<div class="seg insp-mode" role="group" aria-label="预览方式"><button data-pmode="play" aria-pressed="${ui.pmode !== "compare" && !ab}"><i class="pi pi-play"></i>播放</button><button data-pmode="ab" aria-pressed="${ab}" ${readyAB?"":'disabled title="当前路线需要两个可播放版本"'}>快捷 A/B</button><button data-pmode="compare" aria-pressed="${ui.pmode === "compare"}"><i class="pi pi-arrows-h"></i>多来源</button></div>` : ""}
@@ -1208,6 +1241,7 @@
         <span class="tag${cover ? " is-cover" : ""}">${cover ? `<i class="pi pi-check"></i>正片` : "备选"}</span>
         <span class="tag is-${c.stage === "final" ? "final" : "draft"}">${c.stage === "final" ? "精修" : "草稿"}</span></div>
       <div class="ir-src">
+        ${refineSizeHint(s,g,c,pc)}
         ${c.baseModel?`<div class="ir-kv"><span>${c.stage==="draft"?"精修沿用":"基础模型"}</span><span class="bm-name" data-tip="${esc(c.baseModel)}">${esc(DT.editor.modelLabel(c.baseModel))}</span></div>`:""}
         <div class="ir-kv"><span>接在</span>${ps ? `<button class="link" data-goseg="${esc(ps.id)}" data-source-card="${esc(pc.id)}">第 ${M.no(s, ps)} 段 · ${parentIndex >= 0 ? "版本 " + (parentIndex + 1) : "旧分支"} · ${esc(ps.title)}<i class="pi pi-angle-right"></i></button>` : `<span class="t2">${source ? "来源已失联 · " + esc(source) : "全新段落"}</span>`}</div>
         <div class="ir-kv"><span>后续</span>${kidMap.size ? [...kidMap].map(([k, n]) => `<button class="link" data-goseg="${k.id}">第 ${M.no(s, k)} 段${n > 1 ? `（${n} 张卡）` : ""}<i class="pi pi-angle-right"></i></button>`).join("") : `<span class="t3">没有</span>`}</div></div>
@@ -1236,12 +1270,26 @@
         <button class="btn" data-cact="load" data-tip="把这张卡的提示词、出场、LoRA 和画面参数填回编辑区">用这张的参数</button>
         <button class="icon-btn" data-cact="more" data-tip="更多"><i class="pi pi-ellipsis-h"></i></button></div>
     </div>${rail}`;
+    if (keep) {
+      // Never detach the active video: moving it resets playback in Chromium.
+      const fresh = document.createElement("div");
+      fresh.innerHTML = markup;
+      const body = player.parentElement, slot = fresh.querySelector("#inspPlayer");
+      const offset = body.scrollTop;
+      while (player.previousSibling) player.previousSibling.remove();
+      while (player.nextSibling) player.nextSibling.remove();
+      while (slot.previousSibling) body.prepend(slot.previousSibling);
+      while (slot.nextSibling) body.append(slot.nextSibling);
+      body.scrollTop = offset;
+      el.querySelector(".insp-rail")?.replaceWith(fresh.querySelector(".insp-rail"));
+    } else el.innerHTML = markup;
     const pre = el.querySelector(".insp-prompt.is-clamped");
     if (pre && pre.clientHeight && pre.scrollHeight <= pre.clientHeight + 1) {
       pre.classList.remove("is-clamped");
       el.querySelector(".insp-more").hidden = true;
     }
     el.querySelector(".insp-rec")?.addEventListener("dt-fold", (e) => { if(e.target===e.currentTarget)ui.recOpen=e.detail.open; });
+    if (keep) return;
     if(ab) {
       const pair=ui.ab=abPair(s,g,c,options);
       const v=DT.compare.create({sources:options,left:pair.left,right:pair.right,quick:true,onPick:p=>{
@@ -1264,6 +1312,7 @@
       $("#inspPlayer").append(v.el);
     } else if (c.video) {
       const p = DT.player.create({ src: c.video, poster: DT.u.img(c), context: { segTitle: g.title, stage: c.stage } });
+      $("#inspPlayer").dataset.source = c.video;
       $("#inspPlayer").append(p.el);
     }
     el.dataset.card = c.id;
@@ -1433,7 +1482,7 @@
     pickRange(ids,id,e,s.ui.seg);
     if(s.ui.seg!==id && ui.pmode==="ab"){ui.ab=null;ui.pmode="play";}
     s.ui.seg = id;
-    ui.inspect = null;
+    ui.inspect = ui.previewDuringRun = null;
     if (ui.fresh !== id) ui.fresh = null;
     DT.pop.close();
     renderSide(); DT.editor.render(); renderInspector();
@@ -1926,6 +1975,11 @@
         if (quick.closest(".quick-versions").dataset.segment===cur()?.id && quick.getAttribute("aria-pressed")!=="true")
           inspectVersion(quick.dataset.versionId);
         return;
+      }
+      if (act==="return-live") {
+        ui.inspect = ui.previewDuringRun = null;
+        ui.pmode = "play"; ui.ab = null;
+        return renderInspector();
       }
       if (act==="back-cover") return inspectVersion(cur().cover);
       const pm = t.closest("[data-pmode]"); if (pm) {

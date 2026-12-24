@@ -444,6 +444,28 @@ def resolve_seed(shot, seed):
     return random.randint(0, SEED_MAX) if value is None or int(value) < 0 else int(value)
 
 
+def _check_continuation_size(parent, settings, draft=None):
+    # Mirror clip_stage._restore. Unknown legacy dimensions stay with native validation.
+    shape = (parent or {}).get("second_shape")
+    if not isinstance(shape, list) or len(shape) != 5 or not all(type(n) is int and n > 0 for n in shape):
+        return
+    from ..refs.core import plan_size, scaled_size
+    if draft is not None and not all(k in draft for k in ("ratio", "orientation", "megapixels")):
+        return
+    p = draft if draft is not None else settings
+    try:
+        w, h = plan_size(p["ratio"], p["orientation"], p["megapixels"],
+                         p.get("custom_width", 1344), p.get("custom_height", 768))
+        actual = scaled_size(w, h, settings["upscale"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return
+    expected = shape[4]*16, shape[3]*16
+    if tuple(actual) != expected:
+        hint = "请核对全剧或本段的精修倍率。更改一采尺寸需要重新出草稿。" if draft is not None else "请核对画幅、像素量和精修倍率。"
+        raise ComposeError(f"接续尺寸不一致，上一段精修为 {expected[0]}×{expected[1]}，"
+                           f"本次一采 {w}×{h} 按 {settings['upscale']} 倍精修后为 {actual[0]}×{actual[1]}。{hint}")
+
+
 def compose(template: Dict[str, Any], board: Dict[str, Any], shot_id: str, action: str,
             clips: Dict[str, Dict[str, Any]], takes: Dict[str, List[str]],
             seed: Optional[int] = None) -> Dict[str, Any]:
@@ -585,6 +607,9 @@ def compose(template: Dict[str, Any], board: Dict[str, Any], shot_id: str, actio
         revision = card.get("stage_revision")
         if not revision:
             raise ComposeError(f"「{label}」选中的版本不是草稿卡，无法单独补二采。")
+        recipe = ((card.get("stage_recipe") or {}).get("inputs") or {}).get(slots["settings"])
+        if isinstance(recipe, dict):
+            _check_continuation_size(clips.get(card.get("parent_clip_id")), settings, recipe)
         picker.update(refine_clip=target, refine_revision=revision)
         summary["clip"] = target
     else:
@@ -600,6 +625,8 @@ def compose(template: Dict[str, Any], board: Dict[str, Any], shot_id: str, actio
             if not source:
                 raise ComposeError(f"「{label}」要接在「{shot_label(parent)}」后面，但那一镜还没有可用版本。")
             picker.update(mode=MODE_CONTINUE, clip_selection=source)
+            if action == "full" and passes == FLOW_DUAL:
+                _check_continuation_size(clips[source], settings)
             summary["after"] = source
 
     tag = str(shot.get("tag") or "").strip()[:40]

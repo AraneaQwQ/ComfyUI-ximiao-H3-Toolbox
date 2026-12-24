@@ -98,9 +98,15 @@ class Runner:
         frozen = copy.deepcopy({k: board[k] for k in ("id", "project", "template", "defaults", "loras", "turbo")
                                 if k in board})
         shot = copy.deepcopy(shot)
-        if board.get("global_rules") and not replay and job["action"] != "refine":
-            from .records import apply_global_rules
-            apply_global_rules(shot, board["global_rules"])
+        if board.get("global_rules") and not replay:
+            rules = board["global_rules"]
+            if job["action"] == "refine":
+                # Only the scale survives the node's first-pass recipe restore.
+                if "picture" in rules:
+                    shot["upscale"] = rules["picture"]["upscale"]
+            else:
+                from .records import apply_global_rules
+                apply_global_rules(shot, rules)
         # Both counts define the same sigma schedule, also for a new second pass.
         steps = board.get("global_rules", {}).get("steps")
         if steps and not replay:
@@ -540,6 +546,11 @@ class Runner:
                     job.pop("source_job")
             parent = find_shot(board, shot["after"]) if shot["after"] else {}
             clips = self._clips(board, [shot["take"], parent.get("take"), job.get("refine_take"), job.get("replay_card"), source])
+            if job["action"] == "refine":
+                draft = clips.get(job.get("refine_take") or shot.get("take"), {})
+                upstream = draft.get("parent_clip_id")
+                if upstream and upstream not in clips:
+                    clips = {**clips, **self._clips(board, [upstream])}
             if job.get("refine_revision") and clips.get(job["refine_take"], {}).get("stage_revision") != job["refine_revision"]:
                 raise StoreError("排队时选中的草稿已变化或不可用，请重新选择草稿精修。")
             if job.get("replay_card") and not inputs:

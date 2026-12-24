@@ -80,6 +80,7 @@ def load_job_clips(project: str, clip_ids=None, *, video_stats=False) -> Dict[st
                                "director_prompts": card.get("director_prompts") or {},
                                "stage_recipe": card.get("stage_recipe"), "seed": card.get("seed"),
                                "seeds": card.get("seeds"), "parent_clip_id": parent if parent and parent.startswith("clip_") else None}
+                result[cid]["second_shape"] = ((card.get("variants") or {}).get("二采") or {}).get("video_shape")
                 result[cid]["gen_meta"] = card.get("gen_meta")
                 if video_stats:
                     result[cid]["stage_comparison"] = card.get("stage_comparison")

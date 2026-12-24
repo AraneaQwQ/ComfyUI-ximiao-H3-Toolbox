@@ -591,6 +591,46 @@ class RunnerTests(unittest.TestCase):
         with self.assertRaisesRegex(store_mod.StoreError, "旧任务"):
             restarted.retry(job["id"])
 
+    def test_refine_global_scale_and_original_parent(self):
+        bid = self.board["id"]
+        self.store.add_take(bid, "s1", "draft1")
+        recipe = dict(ratio="16:9", orientation="横", megapixels=1.0)
+        self.clips.update(draft1=dict(stage_revision="one", clip_stage="draft", parent_clip_id="clip_old",
+            stage_recipe={"inputs":{"21":recipe}}), clip_old=dict(second_shape=[1,16,10,96,172]))
+        self.runner.load_selected = lambda project, ids: {k:self.clips[k] for k in ids if k in self.clips}
+        b = self.store.load_board(bid)
+        b["shots"][0].update(upscale=1.5, orientation="竖", megapixels=0.9)
+        b["global_rules"] = {"picture":dict(recipe, upscale=2)}
+        b = self.store.save_board(bid,b,b["edit_revision"])
+        job, = self.runner.enqueue(bid, ["s1"], "refine", clip_id="draft1")
+        self.assertEqual(self.store.load_board(bid)["shots"][0]["upscale"],1.5)
+        self.runner.step()
+        self.assertTrue(self.client.submitted, job.get("error"))
+        self.assertEqual(self.client.submitted[0]["21"]["inputs"]["upscale"],2)
+
+    def test_refine_local_conflict_never_submits(self):
+        bid = self.board["id"]
+        self.store.add_take(bid, "s1", "draft1")
+        recipe = dict(ratio="16:9", orientation="横", megapixels=1.0)
+        self.clips.update(draft1=dict(stage_revision="one",clip_stage="draft",parent_clip_id="clip_old",
+            stage_recipe={"inputs":{"21":recipe}}), clip_old=dict(second_shape=[1,16,10,96,172]))
+        self.runner.load_selected = lambda project, ids: {k:self.clips[k] for k in ids if k in self.clips}
+        b = self.store.load_board(bid)
+        b["shots"][0]["upscale"] = 1.5
+        self.store.save_board(bid,b,b["edit_revision"])
+        job, = self.runner.enqueue(bid, ["s1"], "refine", clip_id="draft1")
+        self.runner.step()
+        self.assertFalse(self.client.submitted)
+        self.assertRegex(job["error"], "2752×1536.*2048×1152")
+
+    def test_refine_dimensions(self):
+        parent = dict(second_shape=[1,16,10,96,172])
+        recipe = dict(ratio="16:9", orientation="横", megapixels=1.0)
+        with self.assertRaisesRegex(compose_mod.ComposeError, "2752×1536.*2048×1152"):
+            compose_mod._check_continuation_size(parent, dict(upscale=1.5), recipe)
+        compose_mod._check_continuation_size(parent, dict(upscale=2),recipe)
+        compose_mod._check_continuation_size({},dict(upscale=2),recipe)
+
     def test_refine_rejects_changed_draft_revision(self):
         bid = self.board["id"]
         self.store.add_take(bid, "s1", "draft1")
