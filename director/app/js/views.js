@@ -103,7 +103,7 @@
       const stack=M.stack(s,g),history=M.offLine(s,g).filter(c=>!c.virtual);
       const cover=stack.find(c=>c.id===g.cover && !c.virtual && !c.missing && c.stage!=="failed");
       const status=M.status(s,g);
-      const state=g.job==="running"||g.job==="queued"? DT.desk.STATUS[g.job]:
+      const state=DT.sync.recovery(s,g)?DT.sync.recoveryLabel(DT.sync.recovery(s,g)):g.job==="running"||g.job==="queued"? DT.desk.STATUS[g.job]:
         cover?(cover.stage==="final"?"精修":"草稿"):g.cover?"正片不可用":
         stack.some(c=>!c.virtual&&!c.pending&&!c.missing&&c.stage!=="failed")?"待选正片":DT.desk.STATUS[status];
       return {g,i,stack,cover,history,state,title:M.segmentTitle(g)||"未命名段落"};
@@ -170,7 +170,7 @@
         scroll.scrollBy({left:dx-(scroll.clientWidth-b.offsetWidth)/2,behavior:first||reduce?"instant":"smooth"});
       tiles=(list,old)=>list.map((c,j)=>{
         const playable=c.video&&!c.virtual&&!c.pending&&!c.missing&&c.stage!=="failed";
-        const label=(old?"历史 ":"V")+(j+1)+" · "+(c.pending?"生成中":c.missing||c.virtual||c.stage==="failed"?"不可用":c.stage==="final"?"精修":"草稿");
+        const label=(old?"历史 ":"V")+(j+1)+" · "+(DT.sync.recoveryCard(c)?DT.sync.recoveryLabel(DT.sync.recoveryCard(c)):c.pending?"生成中":c.missing||c.virtual||c.stage==="failed"?"不可用":c.stage==="final"?"精修":"草稿");
         return `<button class="route-take" data-ov-play="${esc(c.id)}" ${playable?"":"disabled"} aria-label="${playable?"预览":"无法播放"}${label}">
           <span class="route-art">${art(c)}${playable?'<i class="pi pi-play"></i>':""}</span>
           <span class="route-caption">${label}${c===cover?"<b>正片</b>":""}</span></button>`;
@@ -353,12 +353,12 @@
         wires += `<path class="bw${on ? " is-on" : ""}" data-w="${c.parent}>${c.id}" d="M${x1} ${y1}C${x1 + dx} ${y1} ${x2 - dx} ${y2} ${x2} ${y2}"/>`;
       }
       const g = M.seg(s, c.seg), on = L.line.has(c.id);
-      const st = c.pending ? "running" : c.stage;
+      const st = DT.sync.recoveryCard(c) ? "queued" : c.pending ? "running" : c.stage;
       cards += `<div class="bc${on ? " is-on" : " is-off"}${on && g && g.id === s.ui.seg ? " is-cur" : ""}" style="left:${p.x}px;top:${p.y}px" data-bc="${c.id}" tabindex="0">
-        <div class="bc-media">${c.img ? `<img src="${DT.u.img(c)}" alt="" draggable="false">` : `<i class="pi ${c.pending ? "pi-spinner pi-spin" : "pi-exclamation-triangle"}"></i>`}
+        <div class="bc-media">${c.img ? `<img src="${DT.u.img(c)}" alt="" draggable="false">` : `<i class="pi ${DT.sync.recoveryCard(c) ? "pi-question-circle" : c.pending ? "pi-spinner pi-spin" : "pi-exclamation-triangle"}"></i>`}
           ${on ? `<span class="pc-cover"><i class="pi pi-check"></i></span>` : ""}<span class="bc-no">${M.no(s, g)}</span></div>
         <div class="bc-body"><div class="t3">第 ${M.no(s, g)} 段 · ${esc(M.where(s, g.id).scene?.title || "")}</div><b class="${g.title?.trim() ? "" : "t2"}">${esc(M.segmentTitle(g))}</b>
-          <div class="bc-foot"><span class="dot is-${st}">${c.pending ? "生成中" : c.stage === "final" ? "精修" : c.stage === "draft" ? "草稿" : "失败"}</span>
+          <div class="bc-foot"><span class="dot is-${st}">${DT.sync.recoveryCard(c) ? DT.sync.recoveryLabel(DT.sync.recoveryCard(c)) : c.pending ? "生成中" : c.stage === "final" ? "精修" : c.stage === "draft" ? "草稿" : "失败"}</span>
           <span class="t3 bc-seed"${on ? "" : ` title="种子 ${esc(c.seed)}"`}>${on ? "正片" : `种子 ${esc(c.seed)}`}</span></div></div></div>`;
     }
     const width = segs.length * L.COL + 200, height = L.rows * L.ROW + 200;
@@ -865,6 +865,39 @@
     ]});
   }
 
+  function recoveryActions(j) {
+    if (j.raw.state !== "unconfirmed") return "";
+    const id = esc(j.id);
+    return `<div class="recover-actions">
+      ${j.raw.prompt_id ? `<button class="btn sm" data-check="${id}">重新核对</button>` : ""}
+      <button class="btn sm is-ghost" data-release="${id}">停止核对</button></div>`;
+  }
+  const recovering = new Set();
+  async function handleRecovery(button) {
+    const id = button.dataset.check || button.dataset.release;
+    const valid = () => DT.data.jobs.some(j => j.id === id && j.raw?.state === "unconfirmed");
+    if (recovering.has(id)) return;
+    if (!valid()) return DT.toast("任务状态已变化，请重新查看");
+    recovering.add(id);
+    try {
+      if (button.dataset.release) {
+        if (!await DT.confirm({title:"停止核对这次生成？", tone:"warn", risky:true,
+          body:"已有版本会保留。停止后不会自动登记这次结果，依赖它的任务将被阻塞。此操作不会中断 ComfyUI 中的生成。",ok:"停止核对"})) return;
+        if (!valid()) return DT.toast("任务状态已变化，请重新查看");
+        await DT.api.release(id);
+        DT.toast("已停止核对");
+      } else {
+        await DT.api.recheck(id);
+        DT.toast("已请求核对原任务，不会重新生成");
+      }
+      DT.pop.close();
+    } catch (err) { DT.toast(err.message); }
+    finally {
+      recovering.delete(id);
+      await DT.sync.refreshJobs();
+    }
+  }
+
   function queue(anchor) {
     const s = S();
     const icon = { running: "pi-spinner pi-spin", waiting: "pi-clock", failed: "pi-exclamation-triangle", blocked: "pi-ban", cancelled: "pi-times-circle", done: "pi-check-circle" };
@@ -889,18 +922,13 @@
       if(failed) return jobError(failed.dataset.qerror);
       const c = e.target.closest("[data-qc]"), r = e.target.closest("[data-qr]"), go = e.target.closest("[data-qgo]");
       if (go && !go.disabled) { DT.pop.close(); return DT.desk.selectSeg(go.dataset.qgo); }
+      const review = e.target.closest("[data-check],[data-release]");
+      if (review) return handleRecovery(review);
       if (!DT.live) {
         if (c) { DT.data.jobs = DT.data.jobs.filter((j) => j.id !== c.dataset.qc); DT.pop.close(); DT.desk.renderQueue(); DT.toast("已取消"); }
         if (r) { DT.toast("预览模式，未提交任务"); return; }
         if (e.target.closest("[data-qclear]")) { DT.data.jobs = DT.data.jobs.filter((j) => j.series !== s.id || ["running", "waiting"].includes(j.state)); DT.pop.close(); DT.desk.renderQueue(); }
         return;
-      }
-      const check = e.target.closest("[data-check]"), release = e.target.closest("[data-release]");
-      if (check || release) {
-        try {
-          if (check) await DT.api.recheck(check.dataset.check);
-          else if (await DT.confirm({ title: "停止核对这次生成？", body: "原任务可能仍在 ComfyUI 运行。停止后不会自动登记结果，依赖它的任务将被阻塞。", ok: "停止核对", tone: "warn" })) await DT.api.release(release.dataset.release);
-        } catch (err) { DT.toast(err.message); }
       }
       if (c) { try { await DT.api.cancel(c.dataset.qc); } catch (err) { DT.toast(err.message); } }
       if (r) await DT.sync.retryJob(r.dataset.qr);
@@ -1263,5 +1291,5 @@
     return !!(def && cur && (cur.lora !== def.lora || cur.strength !== def.strength));
   }
 
-  DT.views = { jobError, open, close, preview, queue, seriesSettings, importWorkflow, workflowMenu, shortcuts, turboOf, turboChanged, current: () => viewName, refreshBoard: () => viewName === "board" && overview($("#fullview")) };
+  DT.views = { handleRecovery, recoveryActions, jobError, open, close, preview, queue, seriesSettings, importWorkflow, workflowMenu, shortcuts, turboOf, turboChanged, current: () => viewName, refreshBoard: () => viewName === "board" && overview($("#fullview")) };
 })();

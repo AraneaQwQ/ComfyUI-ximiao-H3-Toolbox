@@ -2665,3 +2665,8 @@ kbd.key { display: inline-grid; place-items: center; min-width: 22px; height: 22
 .link-impact{display:grid;gap:8px;margin-top:10px;line-height:1.55;overflow-wrap:anywhere}
 .link-impact p{margin:0}
 .link-impact summary{cursor:pointer;color:var(--text)}
+
+.recovery-card .pc-media{align-content:center;gap:8px;color:var(--text-2)}
+.recovery-card .pc-media>i,.recovery-card .pc-media>b{color:var(--draft)}
+.recover-actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
+.recovery-card .recover-actions{flex-direction:column;gap:4px}

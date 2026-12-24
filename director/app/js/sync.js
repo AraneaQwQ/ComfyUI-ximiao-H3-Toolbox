@@ -680,10 +680,17 @@ window.DT = window.DT || {};
     return { id: j.id, series: j.board, seg: j.shot, label: j.label, action: ACTION[j.action] || j.action, state, note, raw: j };
   }
   // Running / queued segments, pending cards and the latest failure become UI state.
+  // Projection only. Keep pending locks until the server confirms a terminal state.
+  const recoveryByCard = new WeakMap();
+  const recoveryCard = c => c?.pending ? recoveryByCard.get(c) : null;
+  const recovery = (s,g) => g?.job !== "queued" ? null : DT.data.jobs.find(j =>
+    j.series === s.id && j.seg === g.id && (j.raw?.state === "unconfirmed" ||
+      (j.raw?.state === "queued" && j.raw.checking)));
+  const recoveryLabel = j => j?.raw?.state === "unconfirmed" ? "待核对" : "核对中";
   function applyJobs(s) {
     if (!s) return;
     s.cards = s.cards.filter((c) => !c.virtual);
-    s.cards.forEach((c) => (c.pending = false));
+    s.cards.forEach(c => { c.pending = false; recoveryByCard.delete(c); });
     const segs = DT.model.segments(s);
     segs.forEach((g) => delete g.job);
     const mine = DT.data.jobs.filter((j) => j.series === s.id);
@@ -691,9 +698,18 @@ window.DT = window.DT || {};
       const g = DT.model.seg(s, j.seg), raw = j.raw;
       if (!g || !PENDING.includes(raw.state)) continue;
       g.job = raw.state === "running" || g.job === "running" ? "running" : "queued";
-      if (raw.action === "refine") { const c = DT.model.card(s, raw.refine_take || g.cover); if (c) c.pending = true; continue; }
+      const needsReview = raw.state === "unconfirmed" || (raw.state === "queued" && raw.checking);
+      if (raw.action === "refine") {
+        const c = DT.model.card(s, raw.refine_take || g.cover);
+        if (c) {
+          c.pending = true;
+          if (needsReview) recoveryByCard.set(c,j);
+        }
+        continue;
+      }
       s.cards.push({ id: `job:${j.id}`, jobId: j.id, seg: g.id, parent: DT.model.parentCard(s, g)?.id || null, stage: raw.action === "draft" ? "draft" : "final",
         pending: true, virtual: true, at: raw.created_at * 1000, seed: raw.seed ?? "–", img: null, video: null, prompt: "", refs: emptyRefs(), loras: { first: [], second: [] }, steps: ["–", "–"] });
+      if (needsReview) recoveryByCard.set(s.cards.at(-1),j);
     }
     for (const g of segs) {
       const last = mine.filter((j) => j.seg === g.id && !PENDING.includes(j.raw.state) && j.raw.action !== "refine").sort((a, b) => (b.raw.finished_at || 0) - (a.raw.finished_at || 0))[0];
@@ -1237,7 +1253,7 @@ window.DT = window.DT || {};
     if(board){s._rev=board.edit_revision;adopt(s,board);indicator("saved")}
   }
   DT.sync = {
-    commitImport,
+    recovery, recoveryCard, recoveryLabel, commitImport,
     live, boot, open, close, flush, touch, save, refreshBoard, refreshJobs, reload, books, summaryOf, loadShelf, loadWorkflows, loadProjects,
     seriesFrom, boardFrom, docFromRefs, refsFromDoc, benchFromDoc, loadLibrary, readLibrary, readKind, loadReferenceProjects, collectedItem, collectItem, renameItem, noteItem, editLibrary, addFiles, audioDuration, saveLibrary,
     enqueue, cancelSeg, retryJob, retrySeg, line, deleteCard, ensureRecord, liveInfo, diagnostics, reconnect, pv, jobOf, indicator, wfFrom, PENDING, CODES,

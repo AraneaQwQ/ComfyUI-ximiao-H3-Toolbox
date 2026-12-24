@@ -59,15 +59,21 @@
 
   function renderQueue() {
     const j = DT.data.jobs.filter((x) => x.series === S().id);
-    const run = j.filter((x) => x.state === "running").length, wait = j.filter((x) => x.state === "waiting").length;
+    const run = j.filter((x) => x.state === "running").length, wait = j.filter(x => x.state === "waiting" && x.raw?.state !== "unconfirmed").length;
+    const unresolved = j.filter(x => x.raw?.state === "unconfirmed").length;
     const fail = j.filter((x) => x.state === "failed").length;
     const q = $("#desk .queue");
     if (!q) return;
     q.className = `queue${DT.data.paused ? " is-paused" : run ? " is-run" : ""}`;
     q.innerHTML = DT.data.paused ? `<i></i>已暂停 · 等待 ${wait}` : run || wait ? `<i></i>运行中 ${run} · 等待 ${wait}${fail ? ` · <b>失败 ${fail}</b>` : ""}` : fail ? `<i></i><b>失败 ${fail}</b>` : `<i></i>空闲`;
+    if (unresolved) {
+      if (!run && !wait && !fail && !DT.data.paused) q.innerHTML = "<i></i>";
+      else q.append(" · ");
+      q.append("待核对 "+unresolved);
+    }
     q.dataset.tip="任务队列 · "+q.textContent;
     q.setAttribute("aria-label",q.dataset.tip);
-    q.dataset.compact=fail?"失败 "+fail:DT.data.paused?"已暂停":run?"运行 "+run:wait?"等待 "+wait:"空闲";
+    q.dataset.compact=unresolved?"待核对 "+unresolved:fail?"失败 "+fail:DT.data.paused?"已暂停":run?"运行 "+run:wait?"等待 "+wait:"空闲";
     const pb = $("#desk [data-act=pause]");
     if (pb) { pb.dataset.tip = DT.data.paused ? "继续队列" : "暂停队列"; pb.querySelector(".pi").className = `pi ${DT.data.paused ? "pi-play" : "pi-pause"}`; }
   }
@@ -245,7 +251,7 @@
   let lastSt = "";
   function redrawStatus() {
     const s = S(); if (!s) return;
-    const g = cur(), st = g ? `${g.id}:${M.status(s, g)}:${g.cover}` : "";
+    const g = cur(), st = g ? `${g.id}:${M.status(s, g)}:${g.cover}:${DT.sync.recovery(s,g)?.raw.state || ""}` : "";
     renderSide(true); renderQueue();
     if (st !== lastSt) { lastSt = st; renderInspector(); if (!document.activeElement?.matches?.("#editor textarea, #editor .ed-title input")) DT.editor.render(); else DT.editor.refreshState?.(); }
     DT.views.refreshBoard();
@@ -411,14 +417,14 @@
         <span class="thumb">${thumbOf(c) ? `<img src="${thumbOf(c)}" alt="" draggable="false">` : `<i class="pi ${st === "running" ? "pi-spinner pi-spin" : st === "failed" ? "pi-exclamation-triangle" : "pi-image"}"></i>`}</span>
         ${n > 1 ? `<b class="count">${n}</b>` : ""}</span>
       <span class="row-main"><span class="row-title${g.title?.trim() ? "" : " is-empty"}">${esc(M.segmentTitle(g))}</span>
-        <span class="row-sub"><span class="dot is-${st}">${STATUS[st]}</span><span class="t3">${M.duration(s,g).seconds}s</span></span></span>
+        <span class="row-sub"><span class="dot is-${st}">${DT.sync.recovery(s,g) ? DT.sync.recoveryLabel(DT.sync.recovery(s,g)) : STATUS[st]}</span><span class="t3">${M.duration(s,g).seconds}s</span></span></span>
       ${prog}</div>`;
   }
 
   function railHtml(s, g0) {
     return M.segments(s).map((g, i, all) => {
       const st = M.status(s, g), link = i && g.after === all[i - 1].id;
-      return `<span class="rail-dot is-${st}${g0 && g.id === g0.id ? " is-cur" : ""}${link ? " link" : ""}" data-seg="${g.id}" data-tip="${esc(`${M.no(s, g)} ${g.title || "未命名"} · ${STATUS[st]}`)}"></span>`;
+      return `<span class="rail-dot is-${st}${g0 && g.id === g0.id ? " is-cur" : ""}${link ? " link" : ""}" data-seg="${g.id}" data-tip="${esc(`${M.no(s, g)} ${g.title || "未命名"} · ${DT.sync.recovery(s,g) ? DT.sync.recoveryLabel(DT.sync.recovery(s,g)) : STATUS[st]}`)}"></span>`;
     }).join("");
   }
 
@@ -435,6 +441,8 @@
     box.append(h(`<button class="card-add" data-draw="1" data-tip="回到编辑区，确认或修改后再生成" data-kbd="Alt+D"><i class="pi pi-plus"></i><span>新版本</span></button>`));
     body.addEventListener("click", (e) => {
       const t = e.target;
+      const review = t.closest("[data-check],[data-release]");
+      if (review) return DT.views.handleRecovery(review);
       if (t.closest("[data-draw]")) { DT.pop.close(); newVersion(g.id); return; }
       if (t.closest("[data-off]")) { DT.pop.close(); setView("board"); return; }
       const a = t.closest("[data-ca]"), el = t.closest("[data-card]");
@@ -444,7 +452,7 @@
     body.addEventListener("dblclick", (e) => { const el = e.target.closest("[data-card]"); if (el) cardAction("cover", g, el.dataset.card); });
     body.addEventListener("contextmenu", (e) => { const el = e.target.closest("[data-card]"); if (!el) return; e.preventDefault(); DT.menu.show(cardMenu(g, el.dataset.card), e.clientX, e.clientY,el); });
     body.addEventListener("keydown", (e) => {
-      if(e.key==="Escape"||e.key==="Tab")return;
+      if(e.key==="Escape"||e.key==="Tab"||e.target.closest(".recover-actions"))return;
       const items = [...box.querySelectorAll(".pcard")], i = items.indexOf(document.activeElement);
       if (e.key === "ArrowRight" || e.key === "ArrowLeft") { items[Math.max(0, Math.min(items.length - 1, i + (e.key === "ArrowRight" ? 1 : -1)))]?.focus(); e.preventDefault(); }
       else if (!e.ctrlKey && e.key === "Enter" && i >= 0) { cardAction("cover", g, items[i].dataset.card); e.preventDefault(); }
@@ -454,10 +462,20 @@
     });
     const pop = DT.pop.open(anchor, body, { side: "right", cls: "is-stack", find: () => $(`#side [data-stack="${gid}"]`),
       onClose: () => { ui.inspect = null; renderInspector(); } });
+    const stamp = () => { const j = DT.sync.recovery(s,M.seg(s,gid)); return j && j.id + j.raw.state; };
+    const initial = stamp();
+    if (pop) pop._redraw = () => {
+      if (initial !== stamp()) DT.pop.close();
+    };
     pop && setTimeout(() => (box.querySelector(".pcard.is-cover") || box.querySelector(".pcard"))?.focus(), 30);
   }
 
   function cardEl(s, g, c, i) {
+    const review = DT.sync.recoveryCard(c);
+    if (review) return h(`<div class="pcard recovery-card${c.id === g.cover ? " is-cover" : ""}">
+      <div class="pc-media"><i class="pi pi-question-circle"></i>
+        <b>${DT.sync.recoveryLabel(review)}</b>${DT.views.recoveryActions(review)}</div>
+      <div class="pc-meta">${c.virtual ? "新版本" : "版本 "+(i+1)+" · 精修"}<span class="t3">${DT.u.clock(review.raw.created_at*1000)}</span></div></div>`);
     const cover = c.id === g.cover, st = c.pending ? "running" : c.stage;
     return h(`<div class="pcard${cover ? " is-cover" : ""}" tabindex="0" role="option" data-card="${c.id}" aria-selected="${cover}">
       <div class="pc-media">${c.img ? `<img src="${DT.u.img(c)}" alt="" draggable="false">` : `<i class="pi ${st === "running" ? "pi-spinner pi-spin" : "pi-exclamation-triangle"}"></i>`}
@@ -749,7 +767,7 @@
   const cleanPart=v=>Array.from(String(v||"未命名").replace(/[\\/:*?"<>|\x00-\x1f]/g,"_").trim()).slice(0,42).join("")||"未命名";
   function clipFile(s,g,c){
     const no=String(M.no(s,g)).padStart(3,"0"), title=no+"_"+cleanPart(M.segmentTitle(g));
-    if(!c||c.virtual)return {name:title,reason:c?.pending?"生成中":"未选正片"};
+    if(!c||c.virtual)return {name:title,reason:DT.sync.recoveryCard(c)?DT.sync.recoveryLabel(DT.sync.recoveryCard(c)):c?.pending?"生成中":"未选正片"};
     const index=M.stack(s,g).indexOf(c);
     const version=index<0?"旧分支"+(M.offLine(s,g).indexOf(c)+1):"v"+(index+1);
     const stage=c.single?"单采":c.stage==="draft"?"草稿":"精修";
@@ -990,7 +1008,7 @@
       <button class="btn sm" data-act="back-cover" ${main<0||main===current?"disabled":""}>${main<0?"暂无正片":(main===current?"✓ 正片":"回到正片")+" V"+(main+1)}</button></header>
       <div class="version-track" role="group" aria-label="切换查看版本">${list.map((v,i)=>{
         const failed=v.stage==="failed" && v.jobId;
-        const stage=failed?"查看错误":v.pending?"生成中":v.virtual||v.missing||v.stage==="failed"?"不可用":v.stage==="final"?"精修":"草稿";
+        const stage=DT.sync.recoveryCard(v)?DT.sync.recoveryLabel(DT.sync.recoveryCard(v)):failed?"查看错误":v.pending?"生成中":v.virtual||v.missing||v.stage==="failed"?"不可用":v.stage==="final"?"精修":"草稿";
         const label="V"+(i+1)+" "+stage+(i===main?" 正片":"");
         const on=isFavorite(s,g,v.id);
         return `<div class="version-cell"><button data-base-label="${label}" data-version-index="${i}" data-version-id="${esc(v.id)}" aria-label="${label}" aria-pressed="${i===current}" ${failed?`data-job-error="${esc(v.jobId)}"`:v.virtual||v.pending?"disabled":""}>
@@ -1068,6 +1086,7 @@
       // Empty states always offer the next step (§4.9).
       el.innerHTML = `${head}<div class="insp-body" id="inspBody">${showLive?"":versionStrip(s,g,c)}<div class="insp-empty">
         ${st === "running" ? (DT.live ? `<div class="live" id="livePanel"></div>` : `<i class="pi pi-spinner pi-spin"></i><p>正在生成 · 精修阶段 42%</p><div class="bar"><i style="width:42%"></i></div>`)
+          : DT.sync.recovery(s,g) ? `<i class="pi pi-question-circle"></i><p>${DT.sync.recoveryLabel(DT.sync.recovery(s,g))}</p>`
           : st === "queued" ? `<i class="pi pi-clock"></i><p>排队中，等上一段完成后开始</p>`
           : st === "failed" ? failHtml(s, g)
           : st === "rederive" ? `<i class="pi pi-sitemap"></i><p>上一段换了正片，这一段的旧卡留在旧分支上</p><div class="row-btns"><button class="btn is-primary" data-act="draft-here">重新出草稿</button><button class="btn" data-act="board">在总览查看</button></div>`
@@ -1212,7 +1231,7 @@
         ${inputs || skipped.length ? `<details data-fold data-open="false"><summary>本次输入</summary><div class="fold-body ir-kvs" hidden>${inputs}${skipped.length ? kv("未出场", skipped.map(r => r.name || r.filename || r.segment_id).join("、")) : ""}</div></details>` : ""}
         </div></div></details>
       <div class="insp-acts">
-        ${c.pending ? `<span class="t3"><i class="pi pi-spinner pi-spin"></i> 正在精修</span>` : cover ? (c.stage === "draft" ? `<button class="btn is-primary" data-cact="refine"><i class="pi pi-sparkles"></i>精修</button>` : "") : idx<0 ? `<button class="btn is-primary" data-cact="cover"><i class="pi pi-check"></i>设为正片</button>` : ""}
+        ${DT.sync.recoveryCard(c) ? DT.sync.recoveryLabel(DT.sync.recoveryCard(c)) : c.pending ? `<span class="t3"><i class="pi pi-spinner pi-spin"></i> 正在精修</span>` : cover ? (c.stage === "draft" ? `<button class="btn is-primary" data-cact="refine"><i class="pi pi-sparkles"></i>精修</button>` : "") : idx<0 ? `<button class="btn is-primary" data-cact="cover"><i class="pi pi-check"></i>设为正片</button>` : ""}
         ${!cover && c.stage === "draft" && !c.pending ? `<button class="btn" data-cact="refine">精修</button>` : ""}
         <button class="btn" data-cact="load" data-tip="把这张卡的提示词、出场、LoRA 和画面参数填回编辑区">用这张的参数</button>
         <button class="icon-btn" data-cact="more" data-tip="更多"><i class="pi pi-ellipsis-h"></i></button></div>
@@ -1470,7 +1489,7 @@
     for (const g of pool) {
       const st = M.status(s, g), c = M.cover(s, g);
       if (!g.prompt.trim()) skip.push([g, "没写提示词"]);
-      else if (st === "running" || st === "queued") skip.push([g, "正在生成"]);
+      else if (st === "running" || st === "queued") skip.push([g, DT.sync.recovery(s,g) ? DT.sync.recoveryLabel(DT.sync.recovery(s,g)) : "正在生成"]);
       else if (c && !redo && (kind === "draft" || c.stage === "final")) skip.push([g, c.stage === "final" ? "已有精修正片" : "已有正片"]);
       else run.push({ g, action: kind === "full" && c && c.stage === "draft" && !redo ? "refine" : kind });
     }

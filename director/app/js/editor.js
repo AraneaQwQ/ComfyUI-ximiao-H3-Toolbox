@@ -274,6 +274,8 @@
   }
 
   function footHtml(s, g, st) {
+    const review = DT.sync.recovery(s,g);
+    if (review) return DT.views.recoveryActions(review);
     if (st === "running" || st === "queued") {
       const live = st === "running" && DT.live ? DT.sync.liveInfo(g.id) : null;
       const text = st === "queued" ? "排队中" : DT.live ? `生成中 · ${live ? live.text : "正在准备…"}` : "生成中 · 草稿 4/6 步 · 剩余约 3 秒";
@@ -303,6 +305,11 @@
   }
 
   function noticeHtml(s, g, st) {
+    const review = DT.sync.recovery(s,g);
+    if (review) return `<div class="notice"><i class="pi pi-question-circle"></i><div><b>${DT.sync.recoveryLabel(review)}</b>
+      <p>${review.raw.state === "queued" ? "正在查找原任务的结果，不会重新生成。" :
+        review.raw.prompt_id ? "上次生成的结果尚未确认。可重新核对，确认任务已中断后可停止核对。" :
+        "缺少提交编号，请先查看片段库。确认任务已中断后可停止核对。"}</p></div></div>`;
     if (st === "failed") {
       const c = s.cards.filter((x) => x.seg === g.id && x.stage === "failed").pop();
       return `<div class="notice is-bad"><i class="pi pi-exclamation-triangle"></i><div><b>上次生成没有成功</b><p class="pre">${esc(c?.error || "")}</p></div>
@@ -3687,6 +3694,8 @@
         if (a.dataset.open !== "true") DT.fold.details(a, true);
         a.querySelector("[data-context]")?.focus({ preventScroll: true }); return;
       }
+      const review = t.closest("[data-check],[data-release]");
+      if (review) return DT.views.handleRecovery(review);
       if (ed === "draft") return generate("draft", g.id);
       if (ed === "full") return generate("full", g.id);
       if (ed === "retry") return DT.live ? DT.sync.retrySeg(g.id) : generate("full", g.id);
