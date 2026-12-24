@@ -244,7 +244,7 @@ def check_settings(settings):
     return settings
 
 
-def parse_document(raw):
+def parse_document(raw, *, row_limit=64):
     """Validate the panel's JSON. Raises ValueError with a readable Chinese message."""
     if raw is None or (isinstance(raw, str) and not raw.strip()):
         data = {}
@@ -262,7 +262,7 @@ def parse_document(raw):
     cards = {}
     for kind, limit in (("image", MAX_IMAGES), ("audio", MAX_AUDIOS), ("video", MAX_VIDEOS)):
         rows = data.get(kind + "s", [])
-        if not isinstance(rows, list) or len(rows) > 64:
+        if not isinstance(rows, list) or len(rows) > row_limit:
             raise ValueError(f"{kind} 列表格式错误。")
         parsed = []
         for index, row in enumerate(rows):

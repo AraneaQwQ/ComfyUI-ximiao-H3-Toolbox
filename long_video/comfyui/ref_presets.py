@@ -162,7 +162,7 @@ def _empty(name: str) -> Dict[str, Any]:
 def _read_list(kind: str, raw: Any) -> List[Dict[str, Any]]:
     """Re-parse a stored list: media folders may have moved since it was written."""
     try:
-        return parse_media_list(raw, KIND_LIMITS[kind], preserve_annotations=True)
+        return parse_media_list(raw, None, preserve_annotations=True)
     except ValueError:
         return []
 
@@ -255,10 +255,88 @@ def read_reference_project(kind: Any, project: Any) -> Dict[str, Any]:
             raw = json.loads(payload)
             if not isinstance(raw, dict) or not isinstance(raw.get(LIST_KEY), list):
                 raise ValueError("Invalid project payload")
-            entries = parse_media_list(raw[LIST_KEY], KIND_LIMITS[kind], preserve_annotations=True)
+            entries = parse_media_list(raw[LIST_KEY], None, preserve_annotations=True)
         except ValueError as exc:
             raise ValueError(f"参考项目「{name}」的存档无法读取。") from exc
         return {"project_name": name, LIST_KEY: entries, "revision": hashlib.sha256(payload).hexdigest()}
+
+
+def _project_fingerprint(kind, name, row, size=None):
+    """Only hash registered regular files inside this managed project."""
+    folder = INPUT_ROOTS[kind] + "/" + name
+    fn = row.get("filename", "")
+    if (row.get("type") != "input" or row.get("subfolder") != folder or
+            not fn or "/" in fn or chr(92) in fn or ":" in fn):
+        return None
+    parent = _input_dir()
+    for part in folder.split("/"):
+        parent = os.path.join(parent, part)
+        if _is_reparse_or_symlink(parent):
+            return None
+    path = _safe_input_file(folder, fn)
+    if not path:
+        return None
+    try:
+        before = os.stat(path)
+        if size is not None and before.st_size != size:
+            return None
+        digest = _file_sha256_prefix(path, 64)
+        after = os.stat(path)
+        if (os.path.samestat(before, after) and before.st_size == after.st_size
+                and before.st_mtime_ns == after.st_mtime_ns):
+            return before.st_size, digest
+    except OSError:
+        pass
+    return None
+
+
+def match_director_asset(body):
+    """Return a logical card identity and optionally a reusable local payload."""
+    kind = check_kind(body.get("kind"))
+    project = sanitize_project_name(body.get("project"))
+    src = body.get("from_project")
+    if src:
+        src = sanitize_project_name(src)
+        source = read_reference_project(kind, src)
+        index = body.get("index")
+        if (type(index) is not int or not 0 <= index < len(source["references"]) or
+                body.get("source_revision") != source["revision"]):
+            raise ValueError("来源库已变化，请刷新后重试")
+        row = source["references"][index]
+        stamp = _project_fingerprint(kind, src, row)
+        if not stamp:
+            raise ValueError("来源文件无法安全核对，请检查项目或重新导入")
+        size, digest = stamp
+        origin = [src, row.get("card_id") or row["filename"]]
+    else:
+        size, digest = body.get("size"), body.get("sha256")
+        filename = body.get("filename")
+        if (type(size) is not int or size < 0 or not isinstance(digest,str) or len(digest)!=64
+                or any(c not in "0123456789abcdef" for c in digest)
+                or not isinstance(filename,str) or not 0 < len(filename) <= 512):
+            raise ValueError("文件校验信息无效")
+        origin = ["upload", filename]
+    seed = json.dumps([kind, project, bool(src), origin, digest], ensure_ascii=True)
+    card = "dt43-" + hashlib.sha256(seed.encode()).hexdigest()[:56]
+    target = read_reference_project(kind, project)
+    if body.get("revision") != target["revision"]:
+        raise ValueError("本剧素材库已变化，请刷新后重试")
+    match = None
+    for index, entry in enumerate(target["references"]):
+        existing = entry.get("card_id") == card
+        if match is not None and not existing:
+            continue
+        same = _project_fingerprint(kind, project, entry, size) == (size, digest)
+        if existing and not same:
+            raise ValueError("已登记的素材文件发生变化，请核对原文件")
+        if same:
+            match = index
+            if existing:
+                break
+    proof = {"card_id": card, "size": size, "sha256": digest}
+    if src:
+        proof["source"] = {k: body[k] for k in ("from_project", "source_revision", "index")}
+    return {"card_id": card, "reuse": match, "revision": target["revision"], "verification": proof}
 
 
 def _is_reparse_or_symlink(path: str) -> bool:
@@ -400,7 +478,7 @@ def _collect_all_referenced_paths(
                     raw = json.load(stream)
                 if not isinstance(raw, dict) or not isinstance(raw.get(LIST_KEY), list):
                     raise ValueError("Invalid preset format")
-                entries = parse_media_list(raw[LIST_KEY], KIND_LIMITS[kind], preserve_annotations=True)
+                entries = parse_media_list(raw[LIST_KEY], None, preserve_annotations=True)
             except (OSError, ValueError) as exc:
                 logger.warning("[H3 Ref Libraries] Aborting orphan cleanup; unreadable %s preset for '%s': %s",
                                kind, proj_name, exc)
@@ -414,7 +492,7 @@ def _collect_all_referenced_paths(
     return referenced
 
 
-def save_references(kind: Any, project: Any, entries: Any, expected_revision=_UNCONDITIONAL) -> Dict[str, Any]:
+def save_references(kind: Any, project: Any, entries: Any, expected_revision=_UNCONDITIONAL, *, verification=None) -> Dict[str, Any]:
     """Replace one project's preset with the cards currently in the panel.
 
     Paths only, never the media. The list is validated by the node's own parser, so the
@@ -424,10 +502,28 @@ def save_references(kind: Any, project: Any, entries: Any, expected_revision=_UN
     kind = check_kind(kind)
     name = sanitize_project_name(project)
     try:
-        cleaned = parse_media_list(entries, KIND_LIMITS[kind], preserve_annotations=True)
+        cleaned = parse_media_list(entries, None, preserve_annotations=True)
     except ValueError as exc:
         raise ValueError("预设内容无法保存：%s" % exc) from None
 
+    # Read a foreign catalog before taking the target lock to avoid reciprocal lock order.
+    if verification is not None:
+        if not isinstance(verification, dict) or not cleaned or not verification.get("card_id"):
+            raise ValueError("素材校验信息不完整")
+        if cleaned[-1].get("card_id") != verification["card_id"]:
+            raise ValueError("素材身份不一致")
+        stamp = (verification.get("size"), verification.get("sha256"))
+        source = verification.get("source")
+        if source is not None:
+            if not isinstance(source, dict):
+                raise ValueError("来源校验信息无效")
+            project_from = sanitize_project_name(source.get("from_project"))
+            catalog = read_reference_project(kind, project_from)
+            index = source.get("index")
+            if (catalog["revision"] != source.get("source_revision") or type(index) is not int
+                    or not 0 <= index < len(catalog["references"])
+                    or _project_fingerprint(kind, project_from, catalog["references"][index]) != stamp):
+                raise ReferenceProjectConflict("来源素材已变化，请重新选择")
     with _library_lock(kind, name):
         if expected_revision is not _UNCONDITIONAL:
             if read_reference_project(kind, name)["revision"] != expected_revision:
@@ -439,11 +535,13 @@ def save_references(kind: Any, project: Any, entries: Any, expected_revision=_UN
 
             old = {key(entry): entry for entry in load_references(kind, name)[LIST_KEY]}
             for entry in cleaned:
-                for field in ("card_id", "purpose", "note"):
+                for field in ("card_id", "purpose", "note", "source"):
                     value = old.get(key(entry), {}).get(field)
                     if value:
                         entry.setdefault(field, value)
         _adopt_input_entries(kind, name, cleaned, include_other_projects=True)
+        if verification is not None and _project_fingerprint(kind, name, cleaned[-1]) != stamp:
+            raise ReferenceProjectConflict("文件已变化，未更新素材库，请重试")
         # Workflows can reference uploads that are not in any saved preset.
         _write_preset(kind, name, cleaned)
         revision = read_reference_project(kind, name)["revision"]

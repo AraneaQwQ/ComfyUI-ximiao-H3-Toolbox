@@ -204,10 +204,19 @@ def _extract_clip_seed(entry: Dict[str, Any]):
     return seed, (seeds or None)
 
 
+def _automatic_poster(project, root, cid, still, video=""):
+    # Standalone Clip Bin installs can omit the Director extension.
+    try:
+        from ...director.posters import poster
+    except ImportError:
+        return ""
+    return poster(project, root, cid, still, video)
+
+
 @project_locked
 def get_project_clips_api(project_name: str, variant_policy: str = "",
                         want_probe: bool = False, asset_kind: str = "",
-                        join_view: bool = False) -> Dict[str, Any]:
+                        join_view: bool = False, clip_ids=None) -> Dict[str, Any]:
     """Retrieves full clip metadata and relative thumbnail paths for the frontend.
 
     ``variant_policy`` is optional: when the Long Builder passes its own policy, each
@@ -221,11 +230,28 @@ def get_project_clips_api(project_name: str, variant_policy: str = "",
     """
     p_name = (project_name or "Default_Project").strip()
     idx = load_project_index(p_name)
-    clips = filter_clips_by_kind(p_name, idx.get("clips", []), asset_kind)
+    clips = idx.get("clips", [])
+    if clip_ids is not None:
+        clips = [c for c in clips if isinstance(c, dict) and c.get("clip_id") in clip_ids]
+    clips = filter_clips_by_kind(p_name, clips, asset_kind)
 
     base_dir = folder_paths.get_output_directory() if folder_paths is not None else "output"
     project_dir = get_project_dir(p_name)
 
+    # Map old internal IDs without rewriting Clip Bin files or changing serialization order.
+    import re
+    legacy = {}
+    for item in sorted((x for x in idx.get("clips",[]) if isinstance(x,dict)),key=lambda x:str(x.get("created_at") or "")):
+        tag = str(item.get("shot_tag") or "")
+        if re.fullmatch(r"s[a-z0-9]{6,7}",tag) and str(item.get("clip_id")).endswith("_"+tag):
+            legacy.setdefault(tag,[]).append(item["clip_id"])
+    known = {}
+    if legacy and clip_ids is None:
+        try:
+            from ...director.transfer import owners
+            known = owners(os.path.join(base_dir,"amiaomiao-h3-director"),p_name)
+        except ImportError:
+            pass
     enriched_clips = []
     for c in clips:
         clip_id = c.get("clip_id", "")
@@ -288,6 +314,16 @@ def get_project_clips_api(project_name: str, variant_policy: str = "",
             _persist_clip_entry(p_name, clip_id, c)
 
         enriched = {k: v for k, v in c.items() if k not in ("stage_recipe", "stage_context")}
+        tag = c.get("shot_tag")
+        if isinstance(tag,str) and tag in legacy and clip_id in legacy[tag]:
+            order = list(legacy).index(tag)+1
+            version = legacy[tag].index(clip_id)+1
+            owner = known.get(clip_id)
+            title = ""
+            if owner and owner[1]==tag:
+                order = owner[2]
+                title = (" · " + owner[3]) if owner[3] else ""
+            enriched["shot_tag"] = f"Shot {order}" + title + (f" · V{version}" if version>1 else "")
         seed_val, seeds_map = _extract_clip_seed(c)
         if seed_val is not None:
             enriched["seed"] = seed_val
@@ -306,7 +342,10 @@ def get_project_clips_api(project_name: str, variant_policy: str = "",
                         preview_file = still
         enriched["thumbnail_file"] = preview_file
         enriched["subfolder"] = subfolder
-        enriched["thumbnail_url"] = preview_url(os.path.join(clip_dir, preview_file), subfolder) if preview_file else ""
+        enriched["thumbnail_url"] = (
+            _automatic_poster(p_name, project_dir, clip_id, preview_file, video_file) or
+            (preview_url(os.path.join(clip_dir, preview_file), subfolder) if preview_file else "")
+        )
         enriched["has_video"] = has_video
         enriched["video_file"] = video_file if has_video else ""
         enriched["video_url"] = video_url
@@ -329,12 +368,13 @@ def get_project_clips_api(project_name: str, variant_policy: str = "",
             if measured_now:
                 _persist_clip_entry(p_name, clip_id, c)
             enriched.update(fields)
+        enriched["has_draft_video"] = bool((c.get("variants") or {}).get("一采", {}).get("has_video"))
         enriched_clips.append(enriched)
 
     return {
         "project_name": p_name,
         "total_clips": len(enriched_clips),
-        "available_projects": list_projects(),
+        "available_projects": list_projects() if clip_ids is None else [],
         "clips": enriched_clips,
     }
 
@@ -384,7 +424,11 @@ def _project_cover_url(project_dir: str, project_name: str, cards: List[Dict[str
                     subfolder = os.path.relpath(clip_dir, base_dir)
                 except Exception:
                     subfolder = os.path.join("amiaomiao-h3-clips", project_name, clip_id)
-                return preview_url(path, subfolder)
+                return (_automatic_poster(project_name, project_dir, clip_id, file_name)
+                        or preview_url(path, subfolder))
+        auto = _automatic_poster(project_name, project_dir, clip_id, "")
+        if auto:
+            return auto
     return ""
 
 

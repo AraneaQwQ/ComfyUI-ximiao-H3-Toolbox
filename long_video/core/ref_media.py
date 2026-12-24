@@ -156,7 +156,9 @@ def parse_media_list(raw, max_items: int = MAX_REF_IMAGES, *, preserve_annotatio
         if label:
             entry["label"] = label
         if preserve_annotations and isinstance(item, dict):
-            for field, limit in (("card_id", 120), ("purpose", 60), ("note", 400)):
+            # "source": the reference project a card was collected from (display only; the file itself
+            # is copied into this project when the preset is saved).
+            for field, limit in (("card_id", 120), ("purpose", 60), ("note", 400), ("source", 80)):
                 value = item.get(field)
                 if isinstance(value, str) and value:
                     entry[field] = value[:limit]
@@ -188,7 +190,8 @@ def parse_media_list(raw, max_items: int = MAX_REF_IMAGES, *, preserve_annotatio
         if is_skipped(entry):
             kept.append(entry)
             continue
-        if used >= max_items:
+        # Catalogs pass None. Slot limits apply only when materializing generation inputs.
+        if max_items is not None and used >= max_items:
             truncated += 1
             continue
         used += 1

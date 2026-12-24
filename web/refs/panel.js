@@ -280,26 +280,7 @@ export class RefHubPanel {
         // Left Rail Footer: Show-Notes Switch + Copy Manifest + Unified Free Card-Size Slider
         const railFoot = el("div", "hub-rail-foot");
 
-        const footTools = el("div", "hub-rail-foot-tools");
-        const notesRow = el("label", "hub-rail-notes-row");
-        notesRow.title = "开启或关闭所有素材卡片的描述/备注输入框（不影响用途标签，也不会删除已写的备注内容）";
-        const notesToggle = el("span", "hub-toggle hub-notes-toggle");
-        const notesCheck = el("input");
-        notesCheck.type = "checkbox";
-        notesCheck.checked = this.showNotes;
-        notesCheck.setAttribute("aria-label", "显示备注输入");
-        notesCheck.addEventListener("change", () => {
-            this.showNotes = notesCheck.checked;
-            writeShowNotes(this.showNotes);
-            this.root.dataset.hideNotes = this.showNotes ? "0" : "1";
-            requestAnimationFrame(() => this.drawWaveforms());
-        });
-        notesToggle.append(notesCheck, el("span", "hub-switch"));
-        notesRow.append(notesToggle, el("span", "hub-rail-notes-lbl", "显示备注"));
-
-        const copyBtn = textButton("清单", "copy", () => this.copyManifest(), "hub-btn hub-copy-btn");
-        copyBtn.title = "复制当前启用的素材清单";
-        footTools.append(notesRow, copyBtn);
+        const footTools = this.buildNotesTools();
 
         const scaleRow = el("div", "hub-scale-row");
         const scaleLabel = el("span", "hub-scale-lbl", "卡片大小");
@@ -1744,6 +1725,70 @@ export class RefHubPanel {
     }
 
     // Zero-Overlay 3-Band Image Card: Top nameplate (badge + name) -> Pure unobstructed image -> Bottom dim + purpose + actions
+    buildNotesTools(order) {
+        const footTools = el("div", "hub-rail-foot-tools");
+        const notesRow = el("label", "hub-rail-notes-row");
+        notesRow.title = "开启或关闭所有素材卡片的描述/备注输入框（不影响用途标签，也不会删除已写的备注内容）";
+        const notesToggle = el("span", "hub-toggle hub-notes-toggle");
+        const notesCheck = el("input");
+        notesCheck.type = "checkbox";
+        notesCheck.checked = this.showNotes;
+        notesCheck.setAttribute("aria-label", "显示备注输入");
+        notesCheck.addEventListener("change", () => {
+            this.showNotes = notesCheck.checked;
+            writeShowNotes(this.showNotes);
+            this.root.dataset.hideNotes = this.showNotes ? "0" : "1";
+            requestAnimationFrame(() => this.drawWaveforms());
+        });
+        notesToggle.append(notesCheck, el("span", "hub-switch"));
+        notesRow.append(notesToggle, el("span", "hub-rail-notes-lbl", "显示备注"));
+
+        const copyBtn = textButton("清单", "copy", () => this.copyManifest(order), "hub-btn hub-copy-btn");
+        copyBtn.title = "复制当前启用的素材清单";
+        footTools.append(notesRow, copyBtn);
+        return footTools;
+    }
+
+    buildCardName(card) {
+        const name = el("input", "ahr-name hub-img-name");
+        name.value = card.name;
+        name.placeholder = card.filename || "名称";
+        name.title = card.filename || "";
+        name.maxLength = 60;
+        name.setAttribute("aria-label", "名称");
+        name.addEventListener("input", () => { card.name = name.value; this.save(); });
+        return name;
+    }
+
+    buildCardNote(card) {
+        const noteSlot = el("div", "hub-note-slot");
+        const mountNoteBar = () => {
+            const btn = el("button", `hub-note-bar${card.note ? " has-note" : ""}`);
+            btn.type = "button";
+            btn.title = card.note ? `${card.note}\n（点击编辑描述）` : "点击添加描述（选填）";
+            btn.append(el("span", "", card.note || "+ 添加描述（选填）"));
+            btn.addEventListener("click", () => {
+                const ta = el("textarea", "ahr-note hub-note-edit");
+                ta.value = card.note;
+                ta.rows = 2;
+                ta.maxLength = 400;
+                ta.placeholder = "描述（选填）";
+                ta.setAttribute("aria-label", "描述");
+                ta.addEventListener("input", () => { card.note = ta.value; this.save(); });
+                ta.addEventListener("keydown", e2 => {
+                    if (e2.key === "Escape") { e2.stopPropagation(); ta.blur(); }
+                });
+                ta.addEventListener("blur", () => { mountNoteBar(); });
+                noteSlot.replaceChildren(ta);
+                ta.focus();
+                ta.setSelectionRange(ta.value.length, ta.value.length);
+            });
+            noteSlot.replaceChildren(btn);
+        };
+        mountNoteBar();
+        return noteSlot;
+    }
+
     imageCard(card, activeCards) {
         const node = el("article", `ahr-card ahr-image-card hub-img-card${card.skip ? " is-skipped" : ""}${this.flashCardId === card.id ? " is-flash" : ""}`);
         node.dataset.id = card.id;
@@ -1765,14 +1810,7 @@ export class RefHubPanel {
         dragBadge.title = info ? `${info.display}（${info.label}）· 按住拖动排序` : "已停用 · 按住拖到启用区可启用";
         this.bindImagePointerDrag(dragBadge, node, card, "grid");
 
-        const name = el("input", "ahr-name hub-img-name");
-        name.value = card.name;
-        name.placeholder = card.filename || "名称";
-        name.title = card.filename || "";
-        name.maxLength = 60;
-        name.setAttribute("aria-label", "名称");
-        name.addEventListener("input", () => { card.name = name.value; this.save(); });
-        head.append(dragBadge, name);
+        head.append(dragBadge, this.buildCardName(card));
 
         // Band 2: Pure Unobstructed Image (Zero overlays, drag anywhere to reorder, click to preview)
         const media = el("div", "ahr-image-media hub-img-media");
@@ -1823,33 +1861,7 @@ export class RefHubPanel {
         acts.append(toggleBtn, delBtn);
         foot.append(purpose, acts);
 
-        const noteSlot = el("div", "hub-note-slot");
-        const mountNoteBar = () => {
-            const btn = el("button", `hub-note-bar${card.note ? " has-note" : ""}`);
-            btn.type = "button";
-            btn.title = card.note ? `${card.note}\n（点击编辑描述）` : "点击添加描述（选填）";
-            btn.append(el("span", "", card.note || "+ 添加描述（选填）"));
-            btn.addEventListener("click", () => {
-                const ta = el("textarea", "ahr-note hub-note-edit");
-                ta.value = card.note;
-                ta.rows = 2;
-                ta.maxLength = 400;
-                ta.placeholder = "描述（选填）";
-                ta.setAttribute("aria-label", "描述");
-                ta.addEventListener("input", () => { card.note = ta.value; this.save(); });
-                ta.addEventListener("keydown", e2 => {
-                    if (e2.key === "Escape") { e2.stopPropagation(); ta.blur(); }
-                });
-                ta.addEventListener("blur", () => { mountNoteBar(); });
-                noteSlot.replaceChildren(ta);
-                ta.focus();
-                ta.setSelectionRange(ta.value.length, ta.value.length);
-            });
-            noteSlot.replaceChildren(btn);
-        };
-        mountNoteBar();
-
-        body.append(dim, foot, noteSlot);
+        body.append(dim, foot, this.buildCardNote(card));
         node.append(head, media, body);
         if (this.confirmDeleteCardId === card.id) {
             node.append(this.buildRefDeleteConfirm("image", card, true));
@@ -2817,7 +2829,8 @@ export class RefHubPanel {
         if (this.hydratingVideos.has(guardKey)) return;
         this.hydratingVideos.add(guardKey);
         try {
-            const items = await this.library(card);
+            const items = await this.currentLibrary(card);
+            if (!items) return;
             if (this.disposed) return;
             const { record } = matchLibrary(card, items);
             if (record) {
@@ -3111,14 +3124,38 @@ export class RefHubPanel {
         return data;
     }
 
+    videoGuard(card) {
+        const doc = this.doc;
+        const {source, project, segment_id, key} = card;
+        return () => !this.disposed && this.doc === doc && doc.videos.includes(card)
+            && card.source === source && card.project === project
+            && card.segment_id === segment_id && card.key === key;
+    }
+
+    async currentLibrary(card) {
+        const current = this.videoGuard(card);
+        const cacheKey = `${card.source}:${card.project}`;
+        const request = this.library(card);
+        const active = () => current() && this.libraries.get(cacheKey) === request;
+        try {
+            const items = await request;
+            return active() ? items : null;
+        } catch (error) {
+            if (!active()) return null;
+            throw error;
+        }
+    }
+
     library(card) {
-        const key = `${card.source}:${card.project}`;
+        const {source, project} = card;
+        const key = `${source}:${project}`;
         if (!this.libraries.has(key)) {
-            const path = card.source === "uploads"
-                ? `/amiaomiao_h3/lvm/uploads?project=${encodeURIComponent(card.project)}`
-                : `/amiaomiao_h3/lvm/segments?project=${encodeURIComponent(card.project)}`;
-            const request = this.fetchJson(path).then(data => (card.source === "uploads" ? data.videos : data.segments) || []);
-            request.catch(() => this.libraries.delete(key));
+            const path = source === "uploads"
+                ? `/amiaomiao_h3/lvm/uploads?project=${encodeURIComponent(project)}`
+                : `/amiaomiao_h3/lvm/segments?project=${encodeURIComponent(project)}`;
+            const request = this.fetchJson(path).then(data => (source === "uploads" ? data.videos : data.segments) || []);
+            // Let consumers handle rejection before evicting this exact request.
+            request.catch(() => queueMicrotask(() => { if (this.libraries.get(key) === request) this.libraries.delete(key); }));
             this.libraries.set(key, request);
         }
         return this.libraries.get(key);
@@ -3142,7 +3179,8 @@ export class RefHubPanel {
         strip.append(el("div", "ahr-strip-note", "读取中…"));
         let items;
         try {
-            items = await this.library(card);
+            items = await this.currentLibrary(card);
+            if (!items) return;
         } catch (error) {
             strip.replaceChildren(el("div", "ahr-strip-note is-error", error.message));
             return;
@@ -3293,30 +3331,36 @@ export class RefHubPanel {
 
     async importVideo(card, file) {
         if (this.uploading?.has(card.id)) return;
+        const current = this.videoGuard(card);
         this.uploading ||= new Map();
         this.uploading.set(card.id, `正在投放 ${file.name}`);
         this.render();
-        let message = "已投放", failed = false;
+        let message = "已投放", failed = false, applied = false;
         try {
             const form = new FormData();
             form.append("project", card.project);
             form.append("file", file);
             const record = await this.fetchJson("/amiaomiao_h3/lvm/uploads/import", { method: "POST", body: form });
+            if (!current()) return;
             this.libraries.delete(`uploads:${card.project}`);
             this.projects.delete("uploads");
-            const items = await this.library(card);
-            const item = items.find(row => row.segment_id === record.segment_id) || record;
-            card.segment_id = record.segment_id;
+            const items = await this.currentLibrary(card);
+            if (!items) return;
+            const { record: item } = matchLibrary({source: "uploads", segment_id: record.segment_id,
+                key: libraryKey("uploads", record)}, items);
+            if (!item) throw new Error("未找到刚上传的视频，请刷新素材库");
+            card.segment_id = item.segment_id;
             card.key = libraryKey(card.source, item);
             card.view = this.viewFor(card, item);
             if (!card.name) card.name = nameFromFile(file.name);
+            applied = true;
         } catch (error) {
             message = error.message;
             failed = true;
         } finally {
             this.uploading.delete(card.id);
-            this.save(true);
-            this.toast(message, failed);
+            if (applied) { this.save(true); this.toast(message); }
+            else if (!this.disposed) { this.render(); if (failed && current()) this.toast(message, true); }
         }
     }
 
@@ -3633,8 +3677,8 @@ export class RefHubPanel {
         this.escape = null;
     }
 
-    async copyManifest() {
-        const text = manifestText(this.doc);
+    async copyManifest(order) {
+        const text = manifestText(this.doc, order);
         try {
             await navigator.clipboard.writeText(text);
         } catch {

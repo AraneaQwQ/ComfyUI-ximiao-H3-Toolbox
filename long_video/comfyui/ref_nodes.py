@@ -33,7 +33,7 @@ from ..core.ref_media import (
 )
 from ..core.ref_size import (
     DEFAULT_MEGAPIXELS, DEFAULT_RESAMPLE_METHOD, DEFAULT_UPSCALE_SMALL_IMAGES,
-    MAX_MEGAPIXELS, MAX_SOURCE_PIXELS, MIN_MEGAPIXELS, RESAMPLE_BICUBIC,
+    MAX_MEGAPIXELS, MIN_MEGAPIXELS, RESAMPLE_BICUBIC,
     RESAMPLE_BILINEAR, RESAMPLE_LANCZOS, RESAMPLE_METHODS, RESAMPLE_NEAREST,
     clamp_megapixels, clamp_resampling_method, plan_reference,
 )
@@ -91,12 +91,14 @@ def build_image_slot(path: str, megapixels, resampling_method=DEFAULT_RESAMPLE_M
         source = (image.width, image.height)
         if source[0] <= 0 or source[1] <= 0:
             raise ValueError(f"{path} has no usable size")
-        if source[0] * source[1] > MAX_SOURCE_PIXELS:
+        # Decode one bounded RGB source at a time; only the resized result becomes a tensor.
+        resize_source_limit = 64_000_000
+        if source[0] * source[1] > resize_source_limit:
             raise ValueError(
-                f"{source[0]}x{source[1]} is over the {MAX_SOURCE_PIXELS} pixel limit "
+                f"{source[0]}x{source[1]} is over the {resize_source_limit} pixel limit "
                 "for reference images; resize it before loading it"
             )
-        frame = ImageOps.exif_transpose(image)
+        frame = ImageOps.exif_transpose(image) if image.getexif().get(274, 1) in range(2, 9) else image
         plan = plan_reference(frame.width, frame.height, megapixels, upscale_small_images)
         if (frame.width, frame.height) == (plan["width"], plan["height"]):
             # Already on the grid: resampling here would only soften the frame.

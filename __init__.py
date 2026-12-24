@@ -10,6 +10,7 @@ from .clipstream.motion_context import NODE_LIST as MOTION_NODES
 from .clipstream.clipbin.clip_bin_api import register_clip_bin_routes
 from .clipstream.clipbin.clip_stage import register_clip_stage_router
 from .clipstream.motion_context.nodes import register_chain_routes
+from .director.server import register_director_routes
 from .long_video.comfyui.nodes import NODE_LIST as LONG_NODES
 from .long_video.comfyui.server_api import register_h3lvm_routes
 from .long_video.comfyui.video_compare import register_video_compare_routes
@@ -96,4 +97,5 @@ async def comfy_entrypoint():
     register_chain_routes()
     register_h3lvm_routes()
     register_video_compare_routes()
+    register_director_routes()
     return ToolboxExtension()

@@ -29,6 +29,7 @@ Namespace isolation: uses /amiaomiao_h3/lvm/* (clipstream uses /amiaomiao_h3/cli
 from __future__ import annotations
 
 from urllib.parse import urlsplit
+import hashlib
 
 import logging
 import os
@@ -57,6 +58,7 @@ from .segment_store import (
     list_projects_with_counts,
     merge_segments,
     rename_project,
+    rename_segment,
     sanitize_project_name,
 )
 from .ref_presets import (
@@ -72,6 +74,7 @@ from .ref_presets import (
     list_reference_projects,
     load_references,
     read_reference_project,
+    match_director_asset,
     ref_project_dir,
     remove_reference_card,
     rename_reference_project,
@@ -89,6 +92,7 @@ from .uploaded_video_store import (
     list_uploads,
     open_partial,
     rename_upload_project,
+    rename_upload,
     reorder_uploads,
 )
 from .video_loader_node import list_video_directory, video_file_info
@@ -421,6 +425,40 @@ def register_h3lvm_routes() -> None:
             return web.json_response({"error": str(exc)}, status=400)
         return web.json_response(data, headers={"Cache-Control": "no-store"})
 
+    @routes.post("/amiaomiao_h3/lvm/ref_presets/match")
+    async def handle_director_asset_match(request):
+        blocked = _csrf_block(request)
+        if blocked is not None:
+            return blocked
+        try:
+            if request.content_type == "application/octet-stream":
+                query = request.rel_url.query
+                size = int(query.get("size", "-1"))
+                if size < 0 or request.content_length != size:
+                    raise ValueError("上传长度不符")
+                digest = hashlib.sha256()
+                received = 0
+                async for chunk in request.content.iter_chunked(262144):
+                    received += len(chunk)
+                    if received > size:
+                        raise ValueError("文件长度发生变化")
+                    digest.update(chunk)
+                if received != size:
+                    raise ValueError("上传不完整")
+                body = dict(kind=query.get("kind"), project=query.get("project"),
+                            revision=query.get("revision"), filename=query.get("filename"),
+                            size=size, sha256=digest.hexdigest())
+            elif request.content_type == "application/json":
+                body = await request.json()
+            else:
+                return web.json_response({"error": "不支持的校验格式"}, status=415)
+            if not isinstance(body, dict):
+                raise ValueError("无效请求")
+            result = await asyncio.to_thread(match_director_asset, body)
+            return web.json_response(result)
+        except (ValueError, TypeError, OSError) as exc:
+            return web.json_response({"error": str(exc) if isinstance(exc, ValueError) else "无法核对素材"}, status=400)
+
     @routes.post("/amiaomiao_h3/lvm/ref_presets")
     async def handle_save_ref_presets(request):
         blocked = _csrf_block(request)
@@ -433,6 +471,8 @@ def register_h3lvm_routes() -> None:
             if not isinstance(body, dict):
                 raise ValueError("Expected an object")
             options = {"expected_revision": body["expected_revision"]} if "expected_revision" in body else {}
+            if "verification" in body:
+                options["verification"] = body["verification"]
             result = await asyncio.to_thread(
                 save_references, body.get("kind"), body.get("project"), body.get("entries"), **options)
         except ReferenceProjectConflict as exc:
@@ -733,6 +773,28 @@ def register_h3lvm_routes() -> None:
                                 {"scope": UPLOAD_SCOPE, "project": result["project"],
                                  "segment_id": None, "action": "reorder"})
         return web.json_response(result, headers={"Cache-Control": "no-store"})
+    @routes.post("/amiaomiao_h3/lvm/{pool:uploads|segments}/rename")
+    async def handle_video_rename(request):
+        blocked = _csrf_block(request)
+        if blocked is not None:
+            return blocked
+        if request.content_type != "application/json":
+            return web.json_response({"error": "Expected JSON"}, status=415)
+        try:
+            body = await request.json()
+            if not isinstance(body, dict):
+                raise ValueError("需要素材信息。")
+            project = checked_project_name(body.get("project"))
+            label = body.get("display_name")
+            if not isinstance(label, str) or not 1 <= len(label.strip()) <= 60:
+                raise ValueError("名称需要 1 到 60 个字符。")
+            pool = request.match_info["pool"]
+            rename = rename_upload if pool == "uploads" else rename_segment
+            result = await asyncio.to_thread(rename, project, body["segment_id"], body["key"], label.strip())
+        except (ValueError, TypeError, KeyError) as exc:
+            return web.json_response({"error": str(exc)}, status=400)
+        return web.json_response(result, headers={"Cache-Control": "no-store"})
+
     @routes.get("/amiaomiao_h3/lvm/segments")
     async def handle_segments(request):
         """Return enriched segment list for a project."""

@@ -126,7 +126,7 @@ class MotionContextV2(MiniMaxH3MotionContext):
         return schema
 
     @classmethod
-    def execute(cls, conditioning, vae, latent, context_length, audio_context_length=18,
+    def execute(cls, conditioning, vae, latent, context_length, audio_context_length=24,
                 context_frames=None, context_latent=None, audio_vae=None, context_audio=None,
                 enable_audio_context=True, link=None, defer_hold=False, hold_mode="inherit", geiru_drop="inherit"):
         link = link or {}

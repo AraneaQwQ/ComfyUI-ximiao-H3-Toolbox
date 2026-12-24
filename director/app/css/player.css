@@ -1,0 +1,59 @@
+/* ---------- shared player (§6) ---------- */
+.player { position: relative; display: flex; flex-direction: column; border-radius: var(--r-card); overflow: hidden; background: var(--media-bg); outline: none; }
+body.kb .player:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+.pl-stage { position: relative; flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; overflow: hidden; }
+.pl-stage video { display: block; max-width: 100%; max-height: 100%; width: 100%; height: auto; object-fit: contain; background: var(--media-bg); }
+.insp-player .pl-stage video { max-height: 320px; }
+.pl-big { position: absolute; left: 50%; top: 50%; width: 48px; height: 48px; margin: -24px 0 0 -24px; display: grid; place-items: center; border: 0; border-radius: 50%;
+  background: rgba(var(--media-shade), .72); color: var(--media-ink); font-size: var(--i16); transition: opacity .15s; }
+.player.is-playing .pl-big { opacity: 0; pointer-events: none; }
+/* One bar for every player: inspector, quick look, compare, screening room (§6). */
+.pl-bar { display: flex; align-items: center; gap: 2px; min-height: 36px; padding: 0 6px; background: var(--side); }
+.pl-bar .icon-btn { flex: none; color: var(--text-2); }
+.player > .pl-bar { position: relative; z-index: 1; flex: none; }
+.pl-bar .icon-btn:hover { color: var(--text); }
+.pl-bar [data-pl="loop"][aria-pressed="false"] { color: var(--text-3); }
+.pl-bar [data-pl="loop"][aria-pressed="true"] { color: var(--accent); }
+.pl-bar .seg { flex: none; margin: 0 2px; }
+.pl-bar .seg button { height: 22px; padding: 0 7px; }
+.pl-time, .pl-dur { flex: none; font-size: var(--f11); color: var(--text-2); min-width: 50px; font-variant-numeric: tabular-nums; }
+.pl-dur { min-width: 32px; text-align: right; }
+.pl-track { position: relative; flex: 1; min-width: 48px; height: 20px; margin: 0 4px; cursor: pointer; touch-action: none; }
+.pl-marks > i { position: absolute; top: 6px; width: 2px; height: 9px; margin-left: -1px; border-radius: 1px; background: rgba(var(--shade), .7); z-index: 1; }
+.pl-track::before { content: ""; position: absolute; left: 0; right: 0; top: 9px; height: 3px; border-radius: 2px; background: rgba(var(--tone), .14); }
+.pl-fill { position: absolute; left: 0; top: 9px; height: 3px; border-radius: 2px; background: var(--accent); }
+.pl-knob { position: absolute; top: 5px; width: 11px; height: 11px; margin-left: -5.5px; border-radius: 50%; background: var(--text); box-shadow: 0 1px 3px rgba(var(--shade), .5); opacity: 0; transition: opacity .1s; }
+.pl-track:hover .pl-knob, .player:focus-within .pl-knob { opacity: 1; }
+.pl-hover { position: absolute; bottom: 22px; transform: translateX(-50%); padding: 2px 6px; border-radius: 4px; background: var(--float-bg); color: var(--text); font-size: var(--f11); white-space: nowrap; opacity: 0; pointer-events: none; }
+.pl-track:hover .pl-hover:not(:empty) { opacity: 1; }
+.pl-grab { color: var(--text) !important; }
+.pl-grab:hover { background: var(--accent) !important; color: var(--accent-ink) !important; }
+.pl-bar .pl-more { display: none; }
+.pl-more-list { display: grid; gap: 2px; }
+.pl-more-list .btn { justify-content: flex-start; }
+
+.player, .vc { container-type: inline-size; min-width: 0; }
+@container (max-width: 419px) {
+  .pl-bar [data-pl]:not([data-pl=play]), .pl-bar .vc-audio, .pl-bar [data-vc=reset] { display: none; }
+  .pl-bar .pl-more { display: inline-flex; margin-inline-start: 4px; }
+  .pl-track { min-width: 44px; }
+}
+.pl-bar [hidden] { display: none; }
+
+/* Full screen (browser API on the frame itself). */
+.player.is-fs { border-radius: 0; background: var(--cinema-bg); }
+.player.is-fs .pl-stage video, .insp-player .player.is-fs .pl-stage video { width: 100%; height: 100%; max-height: none; }
+.player.is-fs .pl-bar { position: absolute; left: 0; right: 0; bottom: 0; min-height: 48px; padding: 0 16px; background: var(--float-bg); backdrop-filter: var(--blur); }
+.player.is-fs .pl-stage { height: 100%; }
+
+/* Compare: the shared bar sits under the stage. */
+.vc .pl-bar { border-radius: var(--r-card); background: var(--group); box-shadow: var(--mat-group); }
+.vc.is-fs { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: var(--s2); padding: var(--s3) var(--s6) var(--s4); background: var(--cinema-bg); }
+.vc.is-fs .vc-pick { max-width: 640px; width: 100%; margin: 0 auto; }
+.vc.is-fs .vc-stage { max-height: none; height: 100%; width: auto; }
+.vc.is-fs .pl-bar { max-width: 960px; width: 100%; margin: 0 auto; }
+
+/* Screening room: same bar, larger and translucent over the dark room. */
+.pvr .pl-bar { min-height: 44px; padding: 0 8px; border-radius: var(--r-group); background: var(--float-bg); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur); box-shadow: var(--mat-float); }
+.pvr .pl-bar .icon-btn { color: var(--text); }
+.pvr .pl-time, .pvr .pl-dur { font-size: var(--f12); }

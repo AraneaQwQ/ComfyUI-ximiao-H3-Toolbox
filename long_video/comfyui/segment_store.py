@@ -506,6 +506,17 @@ def _upsert_index(project: str, seg_meta: Dict[str, Any]) -> None:
 
 
 @project_locked
+def rename_segment(project, segment_id, key, label):
+    idx = load_project_index(project)
+    for row in idx.get("segments", []):
+        if row.get("segment_id") == segment_id and key == ("uid:" + row["uid"] if row.get("uid") else f"{row.get('dir', '')}|{row.get('saved_at', '')}"):
+            row["display_name"] = label
+            _write_index(project, idx)
+            return {"display_name": label, "segment_id": segment_id}
+    raise ValueError("素材编号已变化，请刷新素材库。")
+
+
+@project_locked
 def set_project_playback_meta(project: Any, playback: Dict[str, Any]) -> None:
     """Store the project-level playback-speed metadata the Long Builder reads.
 

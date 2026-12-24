@@ -337,7 +337,7 @@ class MiniMaxH3MotionContext(io.ComfyNode):
                 io.Vae.Input('vae'),
                 io.Latent.Input('latent'),
                 io.Combo.Input('context_length', options=['22', '5', '39', '56'], default='22', tooltip="Frames of the previous clip's picture to carry over. Only these lengths are whole numbers of latent steps, so only these are offered. 5 is just barely fluid, 22 is nearly seamless. Longer windows pin more motion but come off the front of the delivered clip, so 56 spends 2.3 seconds of the render on frames you throw away."),
-                io.Int.Input('audio_context_length', default=18, min=0, max=240, tooltip='Frames of tail audio to pin, independent of the picture window. 0 follows it. The window is END-aligned with the pinned video, so this only controls how far back the sound reaches. 18 is the recommended balance: longer windows muffle the sound a little more at every join, shorter ones let music wander between clips. Multiples of 3 land exactly on the 40 Hz audio grid. Off-grid values are widened to the nearest whole step. Saved workflows keep whatever value they already stored.'),
+                io.Int.Input('audio_context_length', default=24, min=0, max=240, tooltip='Frames of tail audio to pin, independent of the picture window. 0 follows it. The window is END-aligned with the pinned video, so this only controls how far back the sound reaches. 24 is the recommended balance: longer windows muffle the sound a little more at every join, shorter ones let music wander between clips. Multiples of 3 land exactly on the 40 Hz audio grid. Off-grid values are widened to the nearest whole step. Saved workflows keep whatever value they already stored.'),
                 io.Image.Input('context_frames', optional=True, tooltip='Decoded frames of the previous clip. Used when no context_latent is wired. When one is, the picture comes from it instead and this is ignored.'),
                 io.Latent.Input('context_latent', optional=True, tooltip="Previous clip's SAMPLER OUTPUT latent (the same one you wire into the decode nodes). Supplies both picture and sound, sliced straight out, skipping the decode and re-encode that cost a little quality at every link of a chain. Must be the same resolution as the clip being generated."),
                 io.Vae.Input('audio_vae', optional=True, tooltip="H3 audio VAE. Supply with context_audio to carry the previous clip's tail sound across the join. Not needed when context_latent is wired."),
@@ -354,7 +354,7 @@ class MiniMaxH3MotionContext(io.ComfyNode):
 
     @classmethod
     def execute(cls, conditioning, vae, latent, context_length,
-              audio_context_length=18, context_frames=None,
+              audio_context_length=24, context_frames=None,
               context_latent=None, audio_vae=None, context_audio=None,
               enable_audio_context=True, link=None):
         if link and (link.get("parent_geiru_drop")
@@ -366,7 +366,7 @@ class MiniMaxH3MotionContext(io.ComfyNode):
 
     @classmethod
     def _condition(cls, conditioning, vae, latent, context_length,
-                   audio_context_length=18, context_frames=None,
+                   audio_context_length=24, context_frames=None,
                    context_latent=None, audio_vae=None, context_audio=None,
                    enable_audio_context=True, link=None, masked=False):
         context_length, audio_context_length, enable_audio_context = _settings_from_link(

@@ -20,7 +20,7 @@ import sys
 from comfy_api.latest import io
 
 from .core import (MAX_AUDIOS, MAX_IMAGES, MAX_VIDEOS, ORIENTATIONS, RATIO_NAMES, assign_labels,
-                   build_settings, check_settings, h3_canvas_long_side, library_keys,
+                   build_settings, check_settings, h3_canvas_long_side, library_key, library_keys,
                    manifest_text, pad_to_17n5, parse_document, plan_length, refs_payload)
 
 NODE_ID = "AmiaomiaoH3_ReferenceHub"
@@ -69,11 +69,16 @@ def _load_video(card, label="视频"):
         _check_key(card, record, label)
         video, audio, _info = video_decode.decode_video(path, max_side=_decode_side(card, record))
     else:
-        record = _segment_record(segment_store, card)
-        if record is None:
-            raise ValueError(f"{label}：裁切片段库「{card['project']}」里没有编号 {card['segment_id']} 的片段，请重新选择。")
-        _check_key(card, record, label)
-        video, audio, _meta = segment_store.load_segment(card["project"], card["segment_id"])
+        # Never substitute another cut just because it now occupies the same slot.
+        with segment_store._project_lock(card["project"]):
+            record = _segment_record(segment_store, card)
+            if record is None:
+                raise ValueError(f"{label}：裁切片段库「{card['project']}」里没有编号 {card['segment_id']} 的片段，请重新选择。")
+            _check_key(card, record, label)
+            expected = library_key("segments", record)
+            video, audio, loaded = segment_store.load_segment(card["project"], card["segment_id"])
+            if not loaded or library_key("segments", loaded) != expected:
+                raise ValueError(f"{label}：读取期间片段已变化，请重新选择。")
     return video, audio
 
 
@@ -240,6 +245,16 @@ class H3ReferenceHub(io.ComfyNode):
                     len(bundle["images"]), len(bundle["videos"]), len(bundle["audios"]))
         return io.NodeOutput(bundle, bundle["manifest"],
                              ui={"h3_refs": [{"items": summary, "manifest": bundle["manifest"]}]})
+
+
+class H3ReferenceHubV2(H3ReferenceHub):
+    @classmethod
+    def define_schema(cls):
+        schema = super().define_schema()
+        schema.node_id = "AmiaomiaoH3_ReferenceHubV2"
+        schema.display_name = "H3 参考素材 V2"
+        schema.description = "在同一面板编排图片、视频和音频，使用素材库与原位编辑。"
+        return schema
 
 
 class H3ReferenceToVideo(io.ComfyNode):
@@ -636,5 +651,5 @@ class H3ReleaseTextEncoder(io.ComfyNode):
         return io.NodeOutput(pass_through)
 
 
-NODE_LIST = [H3ReferenceHub, H3ReferenceToVideo, H3GenerationSettings, H3GenerationSettingsSingle, H3TwoPassSigmas, H3SecondPassPrepare,
+NODE_LIST = [H3ReferenceHub, H3ReferenceHubV2, H3ReferenceToVideo, H3GenerationSettings, H3GenerationSettingsSingle, H3TwoPassSigmas, H3SecondPassPrepare,
              H3Prompt, H3ReleaseTextEncoder]

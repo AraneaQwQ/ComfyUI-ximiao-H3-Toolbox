@@ -1050,7 +1050,7 @@ def filter_clips_by_kind(project_name: str, clips: list, asset_kind: str = "") -
     """Filter without rewriting the shared project index used by the Long Builder."""
     if not asset_kind:
         return clips
-    if asset_kind not in ("single", "dual", "v2", "stage_single", "stage_dual"):
+    if asset_kind not in ("single", "dual", "v2", "stage_single", "stage_dual", "stage_all"):
         raise ValueError("unknown asset_kind")
     project_dir = get_project_dir(project_name)
     out = []
@@ -1059,7 +1059,8 @@ def filter_clips_by_kind(project_name: str, clips: list, asset_kind: str = "") -
             continue
         folder = os.path.join(project_dir, card["clip_id"])
         if asset_kind.startswith("stage_"):
-            wanted = {"single"} if asset_kind == "stage_single" else {"dual", "draft"}
+            wanted = {"single", "dual", "draft"} if asset_kind == "stage_all" else (
+                {"single"} if asset_kind == "stage_single" else {"dual", "draft"})
             if stage_card_category(folder, card) in wanted:
                 out.append(card)
         elif not (card.get("stage_recipe") and not card.get("variants", {}).get("二采", {}).get("has_latent")):
@@ -1077,7 +1078,7 @@ def next_shot_tag(project_name: str, asset_kind: str) -> str:
     cards = filter_clips_by_kind(project_name, load_project_index(project_name).get("clips", []), asset_kind)
     numbers = []
     for card in cards:
-        match = re.fullmatch(r"Shot\s+(\d+)", str(card.get("shot_tag", "")).strip(), re.IGNORECASE)
+        match = re.fullmatch(r"Shot\s+(\d+)(?:\s+·\s+.+)?", str(card.get("shot_tag", "")).strip(), re.IGNORECASE)
         if match:
             numbers.append(int(match.group(1)))
     return f"Shot {max(numbers, default=0) + 1}"

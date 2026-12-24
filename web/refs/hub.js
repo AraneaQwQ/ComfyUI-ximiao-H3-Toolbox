@@ -1,7 +1,9 @@
 import { app } from "../../../scripts/app.js";
 import { api } from "../../../scripts/api.js";
-import { NODE_ID, PROMPT_NODE_ID, SINGLE_SETTINGS_NODE_ID, isGenerationSettingsNode, parseDocument, secondsToLength } from "./refs_state.js";
+import { NODE_ID, PROMPT_NODE_ID, SINGLE_SETTINGS_NODE_ID, isGenerationSettingsNode, parseDocument, matchLibrary, secondsToLength } from "./refs_state.js";
 import { RefHubPanel, IMAGE_SETTINGS } from "./panel.js";
+import { Workbench } from "./v2_panel.js";
+import { V2_ID } from "./v2_state.js";
 import { SettingsPanel } from "./settings_panel.js";
 import { TwoPassSigmasPanel } from "./sigmas_panel.js";
 import { PromptPanel } from "./prompt_panel.js";
@@ -77,7 +79,20 @@ app.registerExtension({
         if ([MOTION_CONTEXT_NODE_ID, MOTION_CONTEXT_V2_NODE_ID].includes(nodeData.name))
             return registerMotionContext(nodeType, nodeData.name === MOTION_CONTEXT_V2_NODE_ID);
         if (nodeData.name === OVERLAP_RESTORE_NODE_ID) return registerOverlapRestore(nodeType);
-        if (nodeData.name !== NODE_ID) return;
+        const v2 = nodeData.name === V2_ID;
+        if (!v2 && nodeData.name !== NODE_ID) return;
+        const Panel = v2 ? Workbench : RefHubPanel;
+        if (v2) {
+            const serialize = nodeType.prototype.onSerialize;
+            nodeType.prototype.onSerialize = function (data) {
+                const result = serialize?.apply(this, arguments);
+                const panel = this.h3RefHub;
+                if (panel) {
+                    data.properties = {...data.properties, h3_v2_layout:panel.layout()};
+                }
+                return result;
+            };
+        }
         const created = nodeType.prototype.onNodeCreated;
         nodeType.prototype.onNodeCreated = function () {
             const result = created?.apply(this, arguments);
@@ -93,7 +108,7 @@ app.registerExtension({
                 widget.options = { ...widget.options, hidden: true };
                 settingWidgets.set(name, widget);
             }
-            const panel = new RefHubPanel({
+            const panel = new Panel({
                 api, value: field.value,
                 onChange: value => {
                     field.value = value;
@@ -116,14 +131,15 @@ app.registerExtension({
                 serialize: false, hideOnZoom: false, getMinHeight: () => 420,
             });
             widget.serialize = false;
-            this.size = [Math.max(this.size[0], 920), Math.max(this.size[1], 800)];
+            this.size = v2 ? [Math.max(this.size[0], 880), Math.max(this.size[1], 1100)]
+                : [Math.max(this.size[0], 920), Math.max(this.size[1], 800)];
             return result;
         };
         const configure = nodeType.prototype.onConfigure;
         nodeType.prototype.onConfigure = function () {
             const result = configure?.apply(this, arguments);
             const field = this.widgets?.find(widget => widget.name === "references");
-            if (field) this.h3RefHub?.load(field.value);
+            if (field) this.h3RefHub?.load(field.value, this.properties?.h3_v2_layout);
             window.dispatchEvent(new CustomEvent(HUB_CHANGED));
             return result;
         };
@@ -298,7 +314,7 @@ async function updateSettingsReference(node) {
         const data = await fetchJson(path);
         if (node.h3SettingsReferenceTicket !== ticket) return;
         const records = (card.source === "uploads" ? data.videos : data.segments) || [];
-        const record = records.find(item => Number(item.segment_id) === Number(card.segment_id));
+        const { record } = matchLibrary(card, records);
         const name = card.name || record?.original_name || record?.label || "Video 1";
         const exact = Number(record?.frames) || 0;
         const estimate = Math.round((Number(record?.duration_sec) || 0) * 24);
@@ -361,7 +377,7 @@ function upstreamHub(node, inputName = "refs", seen = new Set()) {
     const origin = link ? graph.getNodeById(link.origin_id) : null;
     if (!origin || seen.has(origin.id)) return null;
     seen.add(origin.id);
-    if (origin.type === NODE_ID) return origin;
+    if (origin.type === NODE_ID || origin.type === V2_ID) return origin;
     if (origin.type === "Reroute" || origin.mode === 4) {
         const pass = origin.inputs?.find(item => item.link != null && (item.type === "H3_REFS" || item.type === "*"));
         return pass ? upstreamHub(origin, pass.name, seen) : null;

@@ -1,0 +1,209 @@
+:root {
+  --teal: #3fc8b4;
+  --blue: #83b7ff;
+  --amber: #eab961;
+  --rose: #ef9cbd;
+  --violet: #c0a6f4;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f4f5f6;
+  --side: #e8ebed;
+  --group: #edefef;
+  --raised: #fafbfb;
+  --raised-2: #dce1e3;
+  --input: #fafbfb;
+  --float-solid: #fcfcfc;
+  --dialog-solid: #f7f8f8;
+  --tone: 25, 35, 43;
+  --shade: 62, 70, 77;
+  --text: #202529;
+  --text-2: #414b53;
+  --text-3: #48535c;
+  --accent-default: #006d60;
+  --accent-ink: #fff;
+  --muted-accent: #566473;
+  --draft: #775006;
+  --run: #245998;
+  --bad: #a42638;
+  --bad-ink: #fff;
+  --violet-ref: #693fab;
+  --audio-ref: #81520c;
+  --teal: #006d60;
+  --blue: #225d9d;
+  --amber: #795105;
+  --rose: #923356;
+  --violet: #6746a1;
+  --mat-sunken: inset 0 0 0 1px var(--line-strong), inset 0 1px 2px rgba(var(--shade), .06);
+  --mat-float: 0 0 0 1px var(--line-strong), 0 14px 36px rgba(var(--shade), .18);
+  --veil: rgba(22, 26, 30, .28);
+}
+
+:root[data-theme="warm"] {
+  --bg: #201e1b;
+  --side: #25221f;
+  --group: #2b2723;
+  --raised: #35302a;
+  --raised-2: #3e3831;
+  --input: #1c1a17;
+  --float-solid: #332e29;
+  --dialog-solid: #302b26;
+  --tone: 244, 228, 204;
+  --text: #e8dfd1;
+  --text-2: #c7bcaa;
+  --text-3: #b5a995;
+  --accent-default: #96bd91;
+  --accent-ink: #1a2115;
+  --muted-accent: #ab9f8c;
+  --draft: #dfb770;
+  --run: #9bb8d7;
+  --bad: #f29b92;
+  --bad-ink: #2c1513;
+  --violet-ref: #c5a6d9;
+  --audio-ref: #dbb078;
+  --teal: #8ec3a7;
+  --blue: #98badc;
+  --amber: #dfb770;
+  --rose: #dda2af;
+  --violet: #bda6d4;
+}
+
+/* Softer light family. Media stays on a neutral grey so white reference sheets do not glare. */
+:root:is([data-theme="sand"], [data-theme="dimmed"], [data-theme="paper"], [data-theme="gruvbox"]) {
+  color-scheme: light;
+  --accent-ink: #fff;
+  --bad-ink: #fff;
+  --mat-group: inset 0 0 0 1px rgba(var(--shade), .10);
+  --mat-raised: inset 0 0 0 1px rgba(var(--shade), .16), 0 1px 1px rgba(var(--shade), .10);
+  --mat-sunken: inset 0 0 0 1px rgba(var(--shade), .20), inset 0 1px 2px rgba(var(--shade), .08);
+  --mat-float: 0 0 0 1px rgba(var(--shade), .20), 0 14px 36px rgba(var(--shade), .18);
+  --veil: rgba(20, 20, 20, .28);
+  --teal: #006d60;
+  --blue: #225d9d;
+  --amber: #795105;
+  --rose: #923356;
+  --violet: #6746a1;
+}
+:root:is([data-theme="sand"], [data-theme="dimmed"], [data-theme="paper"], [data-theme="gruvbox"]) :is(.tile:not(.is-audio) .tile-media, .cd-media:not(.is-audio), .lib-media, .rp-thumb, .ir-media) {
+  background: #3a3b3e;
+}
+
+/* Warm grey, after Radix Sand. */
+:root[data-theme="sand"] {
+  --bg: #e5e3dd; --side: #dcdad3; --group: #eeece7; --raised: #f4f3ef; --raised-2: #d6d4cc;
+  --input: #f7f6f2; --float-solid: #f4f3ef; --dialog-solid: #efede8;
+  --tone: 33, 32, 28; --shade: 60, 57, 50;
+  --text: #262521; --text-2: #46443d; --text-3: #53514a;
+  --accent-default: #0b6e63; --muted-accent: #67645a;
+  --draft: #6e4a05; --run: #22528a; --bad: #962532;
+  --violet-ref: #5f3a9e; --audio-ref: #774a08;
+}
+
+/* Cool grey, after GitHub Primer dimmed. */
+:root[data-theme="dimmed"] {
+  --bg: #dfe3e8; --side: #d5dae1; --group: #e8ebef; --raised: #f0f2f5; --raised-2: #cdd3db;
+  --input: #f3f5f7; --float-solid: #f0f2f5; --dialog-solid: #eaedf1;
+  --tone: 28, 33, 40; --shade: 52, 60, 72;
+  --text: #1f2630; --text-2: #3d4856; --text-3: #4a5564;
+  --accent-default: #0a6c78; --muted-accent: #5d6978;
+  --draft: #6e4a05; --run: #1f4f8f; --bad: #94233a;
+  --violet-ref: #5c3a9c; --audio-ref: #744808;
+}
+
+/* Paper and ink, after Flexoki, toned down from its near-white base. */
+:root[data-theme="paper"] {
+  --bg: #e4e0d0; --side: #dad6c5; --group: #ebe7d8; --raised: #f2efe2; --raised-2: #d3cfbe;
+  --input: #f4f1e5; --float-solid: #f2efe2; --dialog-solid: #ede9db;
+  --tone: 16, 15, 15; --shade: 70, 64, 50;
+  --text: #1c1b1a; --text-2: #3d3b38; --text-3: #4b4945;
+  --accent-default: #1d6b64; --muted-accent: #66645e;
+  --draft: #6c4606; --run: #1d5294; --bad: #992a24;
+  --violet-ref: #5e3c98; --audio-ref: #704606;
+}
+
+/* Yellow paper, after Gruvbox Light. */
+:root[data-theme="gruvbox"] {
+  --bg: #ebdbb2; --side: #e3d2a6; --group: #f2e5bc; --raised: #f9f0cf; --raised-2: #d5c4a1;
+  --input: #fbf1c7; --float-solid: #f9f0cf; --dialog-solid: #f2e5bc;
+  --tone: 60, 56, 54; --shade: 80, 70, 50;
+  --text: #282828; --text-2: #46403c; --text-3: #504843;
+  --accent-default: #076678; --muted-accent: #6c6158;
+  --draft: #6a3f00; --run: #0b5566; --bad: #8a0006;
+  --violet-ref: #6a3487; --audio-ref: #6a3f00;
+}
+
+:root[data-accent="teal"] { --accent: var(--teal); }
+:root[data-accent="blue"] { --accent: var(--blue); }
+:root[data-accent="amber"] { --accent: var(--amber); }
+:root[data-accent="rose"] { --accent: var(--rose); }
+:root[data-accent="violet"] { --accent: var(--violet); }
+
+[data-swatch="default"] { --swatch: var(--accent-default); }
+[data-swatch="teal"] { --swatch: var(--teal); }
+[data-swatch="blue"] { --swatch: var(--blue); }
+[data-swatch="amber"] { --swatch: var(--amber); }
+[data-swatch="rose"] { --swatch: var(--rose); }
+[data-swatch="violet"] { --swatch: var(--violet); }
+
+@supports (backdrop-filter: blur(1px)) {
+  :root[data-glass] {
+    --blur: blur(22px) saturate(1.55);
+    --badge-blur: blur(9px);
+    --nav-glass:linear-gradient(165deg,rgba(255,255,255,.075),transparent 56%),
+        color-mix(in srgb,var(--side) 67%,transparent);
+    --nav-lift:inset 0 1px 0 rgb(255 255 255 / .26),inset 0 0 0 1px var(--cast-edge),
+        0 2px 4px rgb(0 0 0 / .07),0 9px 24px rgb(0 0 0 / .12);
+    --mat-float:inset 0 1px 0 rgb(255 255 255 / .28),0 0 0 1px var(--cast-edge),
+        0 3px 9px rgb(0 0 0 / .12),0 18px 45px rgb(0 0 0 / .2);
+    --float-bg: color-mix(in srgb, var(--float-solid) 79%, transparent);
+    --dialog-bg: color-mix(in srgb, var(--dialog-solid) 88%, transparent);
+  }
+  [data-glass] .work:is(.left-closed, .auto-left) .side,
+  [data-glass] .work:is(.right-closed, .auto-right) .insp {
+    background: color-mix(in srgb, var(--side) 77%, transparent);
+    backdrop-filter: var(--blur);
+  }
+}
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  :root[data-glass] { --badge-blur:none; --blur: none; --float-bg: var(--float-solid); --dialog-bg: var(--dialog-solid); }
+  [data-glass] .work:is(.left-closed, .auto-left) .side,
+  [data-glass] .work:is(.right-closed, .auto-right) .insp { background: var(--side); }
+}
+
+.appearance { display: grid; gap: var(--s4); }
+.ap-row { border: 0; margin: 0; min-width: 0; padding: 0; }
+.ap-row legend { padding: 0; margin-bottom: var(--s2); font-weight: 600; }
+.ap-options { display: flex; flex-wrap: wrap; gap: 4px; width: fit-content; }
+.ap-options label { position: relative; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 12px; border-radius: var(--r-btn); cursor: pointer; color: var(--text-2); }
+.ap-options label input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.ap-options label:has(input:checked) { background: var(--raised-2); color: var(--text); box-shadow: inset 0 0 0 1px var(--accent-line); }
+.ap-options label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ap-swatches label { padding: 0 8px; }
+.ap-swatch { width: 14px; height: 14px; flex: none; background: var(--swatch); border-radius: 50%; border: 1px solid var(--line-strong); }
+@media (forced-colors: active) {
+  .ap-swatch { forced-color-adjust: none; }
+  .ap-options label:has(input:checked) { outline: 1px solid Highlight; }
+}
+
+/* Interface type scale. The prompt editor owns its separate text size. */
+:root[data-ui-size] {
+  --type-step:0px;
+  --f11:calc(12px + var(--type-step)); --f12:calc(13px + var(--type-step));
+  --f13:calc(14px + var(--type-step)); --f15:calc(16px + var(--type-step));
+  --f17:calc(18px + var(--type-step)); --f22:calc(23px + var(--type-step));
+  --cast-body:calc(14px + var(--type-step));
+  --cast-name:calc(var(--cast-title-size,15px) + var(--type-step));
+  --cast-detail:calc(var(--cast-label-size,13px) + var(--type-step));
+}
+:root[data-ui-size=compact]{--type-step:-2px}
+:root[data-ui-size=standard]{--type-step:-1px}
+:root[data-ui-size=large]{--type-step:2px}
+.ap-type-note{font-size:var(--f12);color:var(--text-2);margin-top:7px}
+.appearance .ap-options.seg{flex-wrap:wrap;max-width:100%}
+
+@media (prefers-contrast:more){
+ :root[data-glass]{--blur:none;--badge-blur:none;--float-bg:var(--float-solid);--dialog-bg:var(--dialog-solid);--nav-glass:var(--side)}
+ :root{--cast-edge:color-mix(in srgb,var(--text) 36%,transparent)}
+ [data-glass] .work:is(.left-closed,.auto-left) .side,[data-glass] .work:is(.right-closed,.auto-right) .insp{background:var(--side)}
+}

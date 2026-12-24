@@ -578,6 +578,17 @@ def delete_upload(project: Any, segment_id: Any) -> bool:
 
 
 @project_locked
+def rename_upload(project, segment_id, key, label):
+    idx = load_upload_index(project)
+    for row in idx.get("videos", []):
+        if row.get("segment_id") == segment_id and key == row.get("storage_name"):
+            row["display_name"] = label
+            _write_index(project, idx)
+            return {"display_name": label, "segment_id": segment_id}
+    raise ValueError("素材编号已变化，请刷新素材库。")
+
+
+@project_locked
 def reorder_uploads(project: Any, ordered_ids: Any) -> Dict[str, Any]:
     """Rewrite the order of one project's cards - and with it the numbering.
 

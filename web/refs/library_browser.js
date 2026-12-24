@@ -103,17 +103,18 @@ export function openLibraryBrowser(options) {
 }
 
 class LibraryBrowser {
-    constructor({ scope, current, fetchJson, url, onUse, onLoad, onPickClip, onRenamed, onDeleted, clipAssetKind = "v2", directReferenceSwitch = false }) {
+    constructor({ scope, current, fetchJson, url, onUse, onLoad, onPickClip, onRenamed, onDeleted, onClose, clipAssetKind = "v2", directReferenceSwitch = false, selectionOnly = false }) {
         this.scope = scope;
         this.lib = LIBRARIES[scope];
         this.routes = ROUTES[scope] || ROUTES.default;
-        this.current = current || (scope === "clips" ? "Default_Project" : DEFAULT_PROJECT);
+        this.current = current || (selectionOnly ? "" : scope === "clips" ? "Default_Project" : DEFAULT_PROJECT);
+        this.selectionOnly = selectionOnly;
         this.selected = this.current;
         this.fetchJson = fetchJson;
         this.clipAssetKind = clipAssetKind;
         this.directReferenceSwitch = directReferenceSwitch;
         this.url = url;
-        this.handlers = { onUse, onLoad, onPickClip, onRenamed, onDeleted };
+        this.handlers = { onUse, onLoad, onPickClip, onRenamed, onDeleted, onClose };
         this.projects = [];
         this.loading = true;
         this.search = "";
@@ -170,7 +171,8 @@ class LibraryBrowser {
         create.addEventListener("click", () => this.showCreate());
         this.createRow = el("form", "ahl-create");
         this.createRow.hidden = true;
-        tools.append(searchBox, this.sortGroup, create);
+        tools.append(searchBox, this.sortGroup);
+        if (!this.selectionOnly) tools.append(create);
 
         const body = el("div", "ahl-body");
         const leftPane = el("div", "ahl-left");
@@ -196,6 +198,14 @@ class LibraryBrowser {
             this.overlay.addEventListener(type, event => event.stopPropagation());
         }
         this.onKey = event => {
+            if (this.selectionOnly && event.key === "Tab") {
+                const items = [...this.overlay.querySelectorAll('button:not(:disabled), input')].filter(node => node.tabIndex >= 0 && node.getClientRects().length);
+                const edge = event.shiftKey ? items[0] : items.at(-1);
+                if (document.activeElement === edge) {
+                    event.preventDefault();
+                    (event.shiftKey ? items.at(-1) : items[0])?.focus();
+                }
+            }
             if (event.key !== "Escape") return;
             event.stopPropagation();
             if (!this.createRow.hidden) return this.hideCreate();
@@ -212,6 +222,7 @@ class LibraryBrowser {
         document.removeEventListener("keydown", this.onKey, true);
         this.overlay.remove();
         if (active === this) active = null;
+        this.handlers.onClose?.();
     }
 
     toast(message, error = false) {
@@ -235,12 +246,12 @@ class LibraryBrowser {
             this.projects = [];
             this.toast(`读取项目失败：${error.message}`, true);
         }
-        if (!this.projects.some(row => row.name === this.current)) {
+        if (!this.selectionOnly && !this.projects.some(row => row.name === this.current)) {
             this.projects.unshift({ name: this.current, [this.lib.field]: 0, cover_url: "", updated_at: "" });
         }
         this.loading = false;
         if (selectName) this.selected = selectName;
-        if (!this.projects.some(row => row.name === this.selected)) this.selected = this.current;
+        if (!this.projects.some(row => row.name === this.selected)) this.selected = this.selectionOnly ? this.projects[0]?.name || "" : this.current;
         this.countPill.textContent = `${this.projects.length} 个项目`;
         this.renderGrid();
         this.renderDetail();
@@ -375,6 +386,10 @@ class LibraryBrowser {
         const isCurrent = row.name === this.current;
         const total = this.count(row);
         this.detail.replaceChildren();
+        if (this.selectionOnly && !row.name) {
+            this.detail.append(el("div", "ahl-empty", "没有可预览的项目"));
+            return;
+        }
 
         // Compact Project Hero Header
         const detailHead = el("div", "ahl-detail-head");
@@ -418,7 +433,8 @@ class LibraryBrowser {
         remove.addEventListener("click", () => { this.mode = "delete"; this.renderDetail(); });
         more.append(folder, rename, remove);
 
-        actionBar.append(actions, more);
+        actionBar.append(actions);
+        if (!this.selectionOnly) actionBar.append(more);
         detailHead.append(heroRow, actionBar);
         if (this.mode === "delete") detailHead.append(this.deleteConfirm(row));
 
@@ -488,8 +504,8 @@ class LibraryBrowser {
             use.addEventListener("click", () => this.use(row.name));
             return [load, use];
         }
-        const use = button(isCurrent ? "正在使用" : this.directReferenceSwitch ? "切换到此项目" : "使用这个库", isCurrent ? "check" : "", "ahl-btn is-primary");
-        use.disabled = isCurrent;
+        const use = button(this.selectionOnly ? "选用此项目" : isCurrent ? "正在使用" : this.directReferenceSwitch ? "切换到此项目" : "使用这个库", this.selectionOnly || isCurrent ? "check" : "", "ahl-btn is-primary");
+        use.disabled = isCurrent && !this.selectionOnly;
         use.addEventListener("click", () => this.use(row.name));
         return [use];
     }
@@ -505,6 +521,7 @@ class LibraryBrowser {
     }
 
     use(name) {
+        if (this.selectionOnly && !this.projects.some(row => row.name === name)) return;
         this.close();
         this.handlers.onUse?.(name);
     }

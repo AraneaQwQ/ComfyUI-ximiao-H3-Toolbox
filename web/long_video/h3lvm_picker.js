@@ -503,6 +503,7 @@ function setupPickerUI(node) {
                     <div class="amiao-h3lvm-seg-label">片段 ${seg.segment_id}</div>
                     <div class="amiao-h3lvm-seg-info">${seg.frames} 帧 · ${dur} · ${res}</div>
                 `;
+                if (seg.display_name) meta.querySelector(".amiao-h3lvm-seg-label").textContent = seg.display_name;
                 addDeleteButton(meta, {
                     description: `项目「${project}」的片段 ${seg.segment_id}`,
                     signal,
@@ -710,7 +711,7 @@ function setupPickerUI(node) {
         label.textContent = `视频 ${video.segment_id}`;
         const name = document.createElement("div");
         name.className = "amiao-h3lvm-seg-name";
-        name.textContent = video.original_name || video.storage_name || "(无文件名)";
+        name.textContent = video.display_name || video.original_name || video.storage_name || "(无文件名)";
         name.title = name.textContent;
         meta.append(label, name);
         for (const line of uploadInfoLines(video)) {

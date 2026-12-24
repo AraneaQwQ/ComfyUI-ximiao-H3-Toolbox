@@ -253,7 +253,7 @@ class H3ClipSaverV2(io.ComfyNode):
 
     @classmethod
     def execute(cls, link, latent_1, latent_2=None, video=None, images=None, audio=None, prompt="",
-                shot_tag="Auto") -> io.NodeOutput:
+                shot_tag="Auto", draft_video=None) -> io.NodeOutput:
         link = check_link(link)
         if latent_1 is None:
             raise ValueError("H3 片段保存 v2：没有收到一采 latent。")
@@ -278,6 +278,12 @@ class H3ClipSaverV2(io.ComfyNode):
         elif images is not None:
             kwargs[f"images_{key}"] = images
             kwargs[f"audio_{key}"] = audio
+        if stage == "full" and draft_video is not None:
+            draft_path = resolve_source_video_path(draft_video)
+            if not draft_path or not os.path.isfile(draft_path):
+                raise ValueError("一采预览视频未生成，无法归档草稿。")
+            kwargs["video_file_name_a"] = draft_path
+            kwargs["images_a"] = _frames_tensor(*_video_frames(draft_path))
         tag = (shot_tag or "").strip()
         kwargs.update(
             latent_a=latent_1, latent_b=latent_2, project_name=project,
@@ -395,7 +401,7 @@ class H3ClipStageSaver(H3ClipSaverV2):
     def execute(cls, link, draft_video=None, **kwargs):
         if not check_link(link).get("stage_plan"):
             raise ValueError("这个保存节点必须配合新版抽卡工作流。")
-        return super().execute(link, **kwargs)
+        return super().execute(link, draft_video=draft_video, **kwargs)
 
 
 NODE_LIST = [H3ClipPickerV2, H3ClipSaverV2]

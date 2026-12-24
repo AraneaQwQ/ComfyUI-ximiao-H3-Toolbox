@@ -167,10 +167,10 @@ export function assignLabels(doc) {
     return labels;
 }
 
-export function manifestText(doc) {
+export function manifestText(doc, order = ["image", "video", "audio"]) {
     const labels = assignLabels(doc);
     const lines = [];
-    for (const kind of ["image", "video", "audio"]) {
+    for (const kind of order) {
         for (const card of doc[listKey(kind)]) {
             const info = labels.get(card.id);
             if (!info) continue;

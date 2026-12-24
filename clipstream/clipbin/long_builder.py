@@ -341,7 +341,8 @@ def probe_video_streams(path: str) -> Optional[Dict[str, Any]]:
         proc = subprocess.run(
             [ffprobe_bin, "-v", "error", "-print_format", "json",
              "-show_streams", "-show_format", path],
-            capture_output=True, text=True, timeout=30,
+            # Let json.loads decode ffprobe UTF-8 bytes, independent of Windows locale.
+            capture_output=True, timeout=30,
         )
         if proc.returncode != 0:
             return None
@@ -628,7 +629,8 @@ def build_long_video(project_name: str,
                      output_name: str = "",
                      playback_speed: str = "1.0x",
                      playback_speed_custom: float = 1.0,
-                     asset_kind: str = "dual") -> Dict[str, Any]:
+                     asset_kind: str = "dual",
+                     selected_clip_ids: Optional[List[str]] = None) -> Dict[str, Any]:
     """Joins a project's archived videos into one MP4, in the panel's card order.
 
     Returns a dict with path, filename, subfolder, total_frames, duration_seconds,
@@ -640,8 +642,16 @@ def build_long_video(project_name: str,
     output_fps = output_frame_rate(fps, source_speed)
     if asset_kind not in ("single", "dual"):
         raise ValueError("卡片类型必须为 single（普通）或 dual（Dual）。")
-    clips = filter_clips_by_kind(p_name, list_bin_clips(p_name), asset_kind)
-    chain, warnings = resolve_shot_order(clips, exclude_clips, clip_order)
+    clips = list_bin_clips(p_name)
+    if selected_clip_ids is None:
+        clips = filter_clips_by_kind(p_name, clips, asset_kind)
+        chain, warnings = resolve_shot_order(clips, exclude_clips, clip_order)
+    else:
+        wanted = set(selected_clip_ids)
+        clips = filter_clips_by_kind(p_name, [c for c in clips if c.get("clip_id") in wanted], asset_kind)
+        if wanted != {c["clip_id"] for c in clips}:
+            raise ValueError("正片已删除或不再可用，请重新检查导出清单。")
+        chain, warnings = list(selected_clip_ids), []
     if not chain:
         raise ValueError("h3_clipstream: 项目「%s」里没有可拼接的镜头。%s" % (p_name, " ".join(warnings)))
     warnings.extend(numbering_gaps(clips))
@@ -654,6 +664,8 @@ def build_long_video(project_name: str,
         meta = clips_by_id.get(clip_id, {})
         label = "%s（%s）" % (meta.get("shot_tag") or clip_id, clip_id)
         variant, video_file, variant_meta = pick_variant(meta, variant_policy)
+        if selected_clip_ids is not None and variant_policy == VARIANT_ONLY_UP and variant != "二采":
+            raise ValueError("正片缺少二采归档：" + label)
         video_path = os.path.join(project_dir, clip_id, video_file) if video_file else ""
         if not video_path or not os.path.isfile(video_path):
             missing.append("%s [%s]" % (label, variant) if variant else label)
@@ -673,6 +685,8 @@ def build_long_video(project_name: str,
         })
 
     if missing:
+        if selected_clip_ids is not None:
+            raise ValueError("正片缺少归档视频：" + "、".join(missing))
         warnings.append("以下镜头没有归档视频，已跳过（在 Saver 里打开 save_video 才能归档）："
                         + "、".join(missing))
 

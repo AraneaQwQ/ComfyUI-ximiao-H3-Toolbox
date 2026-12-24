@@ -301,6 +301,7 @@ def save_dual_clip_asset(
 @project_locked
 def save_stage_asset(project_name, *, plan, context, workflow_mode, **kwargs):
     from .clip_stage import get_stage_card
+    from .receipts import record_stage_owner
 
     stage = plan["stage"]
     project_dir = get_project_dir(project_name)
@@ -319,6 +320,8 @@ def save_stage_asset(project_name, *, plan, context, workflow_mode, **kwargs):
         meta, _dir, _preview = save_dual_clip_asset(
             project_name=project_name, _staging_dir=staging, _target_id=target_id, **kwargs)
         required = "一采" if stage in ("first", "single") else "二采"
+        if stage == "full" and kwargs.get("video_file_name_a") and not meta.variants["一采"].has_video:
+            raise ValueError("一采草稿视频归档失败，项目卡片没有变更。")
         if not meta.variants[required].has_latent or not meta.variants[required].has_video:
             raise ValueError(f"{required}视频或 latent 未完整保存，项目卡片没有变更。")
         card = {**asdict(meta), "workflow_mode": workflow_mode, "stage_revision": uuid4().hex,
@@ -370,6 +373,9 @@ def save_stage_asset(project_name, *, plan, context, workflow_mode, **kwargs):
             meta.variants["一采"] = VariantMeta(**{
                 k: v for k, v in old["variants"]["一采"].items() if k in VariantMeta.__dataclass_fields__
             })
+        record_stage_owner(card, plan)
+        if stage == "second":
+            card["stage_comparison"] = plan.get("comparison")
         if stage in ("full", "second") and not rerun:
             card["stage_completed_at"] = datetime.now().isoformat(sep=" ", timespec="microseconds")
         atomic_write_json(os.path.join(staging, "meta.json"), card)

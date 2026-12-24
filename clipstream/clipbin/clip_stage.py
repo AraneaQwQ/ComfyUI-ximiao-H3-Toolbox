@@ -91,6 +91,43 @@ def _samplers(graph, nodes):
     return {nid for nid in nodes if graph[nid]["class_type"] == SAMPLER}
 
 
+def _draft_media(graph, inputs, first_samplers, stage):
+    def from_first(value):
+        if not _is_link(value):
+            return False
+        upstream = _closure(graph, [value[0]])
+        return (_samplers(graph, upstream) == first_samplers
+                and not any(graph[nid]["class_type"] == PREPARE for nid in upstream))
+
+    preview = inputs.get("draft_video")
+    if _is_link(preview):
+        if not from_first(preview):
+            raise _fail("草稿视频不是一采的结果", "「一采预览视频」必须只来自一采采样分支。",
+                        "把一采解码后合成的视频接到「一采预览视频」（draft_video）。")
+        return {"video": preview}
+
+    video = inputs.get("video")
+    if stage == "single" and from_first(video):
+        return {"video": video}
+
+    images, audio = inputs.get("images"), inputs.get("audio")
+    if from_first(images):
+        media = {"images": images}
+        if _is_link(audio):
+            upstream = _closure(graph, [audio[0]])
+            if (_samplers(graph, upstream) - first_samplers
+                    or any(graph[nid]["class_type"] == PREPARE for nid in upstream)):
+                raise _fail("草稿音频接到了二采", "一采草稿不能依赖二采分支。",
+                            "把「音频」改接一采音频，或断开这根线。")
+            media["audio"] = audio
+        return media
+
+    raise _fail("片段保存缺少「草稿视频」输入（draft_video）",
+                "这次只跑一采，但提交里没有一采预览视频，也没有来自一采的「画面」。已连的节点被旁路、停用或缺失时，也会出现这个情况。",
+                "示例工作流请打开「一采解码输出开关」里的「一采输出」，确认「一采视频」节点可用。"
+                "自定义工作流可把一采视频接到「一采预览视频」，或把一采解码结果接到「画面／音频」。")
+
+
 def _motion_pass(graph, path, stage, config):
     nodes = [nid for nid in path if graph[nid]["class_type"] == MOTION]
     if not nodes:
@@ -442,8 +479,6 @@ def _restore(graph, recipe):
     if skipped:
         LOGGER.info("H3 draft second pass: recorded settings not restored for %s (node removed or rewired)",
                     ", ".join(skipped))
-    if _recipe(graph)["digest"] != recipe.get("digest"):
-        LOGGER.info("H3 draft second pass: workflow differs from the draft; using the current workflow settings")
 
 
 def get_stage_card(project, clip_id, revision):
@@ -537,7 +572,7 @@ def continued_card(project, selection):
     return resolve_target(completed, selection)
 
 
-def plan_submission(graph):
+def plan_submission(graph, director_prompt=None):
     """Return (prepared API graph, output allowlist). None means unrelated workflow."""
     pickers = [nid for nid, node in graph.items() if node.get("class_type") in PICKERS]
     if not pickers and not any(node.get("class_type") == SAVER for node in graph.values()):
@@ -565,6 +600,8 @@ def plan_submission(graph):
         raise _fail("片段选择与片段保存没连上", "片段保存要从片段选择拿到这次的接续信息。",
                     "把「H3 片段选择」的「接续信息」输出连到「H3 片段保存 v2」的 link 输入。")
     saver = savers[0]
+    from .workflow_identity import topology, compare_topology
+    structure = topology(graph, saver)
     pin, sin = graph[picker]["inputs"], graph[saver]["inputs"]
     first = _wired(sin, "latent_1")
     first_path = _closure(graph, [first[0]])
@@ -580,6 +617,8 @@ def plan_submission(graph):
     project = str(pin.get("project_name") or "Default_Project").strip()
     stage = "single" if flow == FLOW_SINGLE else "second" if refine_id else "first" if pin.get("draft_only") else "full"
     plan = {"stage": stage}
+    if director_prompt:
+        plan["director_prompt"] = director_prompt
     motion_passes = {}
     defaults = {"hold_mode": pin.get("hold_mode", "pinned"), "geiru_drop": pin.get("geiru_drop", False)}
     if stage != "second":
@@ -637,6 +676,10 @@ def plan_submission(graph):
                 branch[motion_id]["inputs"]["defer_hold"] = True
         if stage == "second":
             _restore(replay, card["stage_recipe"])
+            changes = compare_topology(card["stage_recipe"].get("structure"), structure)
+            plan["comparison"] = {"digest": structure["digest"], "changes": changes}
+            if changes:
+                LOGGER.info("H3 draft second pass: workflow connections changed: %s", ", ".join(changes[:10]))
             seed_2 = _extract_branch_seed(replay, set(replay.keys()), second_samplers)
             meta_2 = _extract_branch_meta(replay, set(replay.keys()), second_samplers)
             parent = stage_parent(project, card)
@@ -674,21 +717,23 @@ def plan_submission(graph):
         plan["gen_meta"] = gen_meta
 
     if stage in ("first", "single"):
-        first_video = _wired(sin, "draft_video")
-        sin["video"] = first_video
-        for key in ("latent_2", "draft_video", "images", "audio"):
+        media = _draft_media(graph, sin, first_samplers, stage)
+        for key in ("latent_2", "draft_video", "video", "images", "audio"):
             sin.pop(key, None)
+        sin.update(media)
         reach = _closure(graph, [saver])
-        if _samplers(graph, reach) != first_samplers or not first_samplers <= _closure(graph, [first_video[0]]) \
-                or any(graph[nid]["class_type"] == PREPARE for nid in reach):
-            raise _fail("草稿视频接到了二采", "只跑一采时，片段保存的 draft_video 必须只来自一采。",
-                        "把一采解码出的视频接到片段保存的 draft_video。")
+        if _samplers(graph, reach) != first_samplers or any(graph[nid]["class_type"] == PREPARE for nid in reach):
+            raise _fail("草稿保存还依赖二采", "只跑一采时，片段保存的所有输入都必须能独立于二采运行。",
+                        "检查片段保存的连线，移除来自二采分支的依赖。")
         graph = _slice(graph, reach)
         if stage == "first":
             plan["recipe"] = _recipe(graph)
     if stage == "full":
-        sin.pop("draft_video", None)
+        if _is_link(sin.get("draft_video")):
+            _draft_media(graph, sin, first_samplers, stage)
         _closure(graph, graph)
+    if "recipe" in plan:
+        plan["recipe"]["structure"] = structure
     if motion_passes:
         plan["motion_passes"] = motion_passes
     graph[picker]["inputs"]["stage_plan"] = json.dumps(plan, ensure_ascii=False)
@@ -737,7 +782,8 @@ def route_submission(data):
     if not _targets_touch_stage(prompt, data.get("partial_execution_targets")):
         return data
     try:
-        outcome = plan_submission(prompt)
+        from .receipts import submission_owner
+        outcome = plan_submission(prompt, submission_owner(data))
         if outcome is None:
             return data
         graph, targets = outcome
