@@ -310,7 +310,7 @@
     }
     if (st === "blocked") return `<div class="notice"><i class="pi pi-ban"></i><div><b>前一段生成失败</b><p>第 ${M.no(s, M.parentSeg(s, g))} 段成功之后，这一段才能接着生成。</p></div></div>`;
     if (st === "rederive") return `<div class="notice is-warn"><i class="pi pi-sitemap"></i><div><b>需要重新衍生</b><p>上一段换了正片，这一段原来的 ${M.offLine(s, g).length} 张卡保留在旧分支上。</p></div>
-      <button class="btn sm" data-ed="draft">重新出草稿</button><button class="btn sm is-ghost" data-ed="board">在线索板查看</button></div>`;
+      <button class="btn sm" data-ed="draft">重新出草稿</button><button class="btn sm is-ghost" data-ed="board">在总览查看</button></div>`;
     if (st === "running") {
       if (!DT.live) return `<div class="notice is-run"><i class="pi pi-spinner pi-spin"></i><div><b>正在直接出精修</b><p>精修阶段 42% · 约 1 分钟</p><div class="bar"><i style="width:42%"></i></div></div></div>`;
       const info = DT.sync.liveInfo(g.id), j = DT.sync.jobOf(s, g.id, ["running"]);
@@ -2281,28 +2281,36 @@
 
   function loraPicker(anchor, pass, replaceIndex = null) {
     const g = G(), s = S();
-    const body = h(`<div class="pop-body picker-pop"><label class="search"><i class="pi pi-search"></i><input class="field" placeholder="搜索 LoRA" autofocus></label><div class="pick-list"></div></div>`);
+    const sel = replaceIndex === null ? `#editor [data-lora-add="${pass}"]` : `#editor [data-lr-swap="${pass}:${replaceIndex}"]`;
+    pickLora(anchor, DT.data.loras, g.loras[pass], (file) => {
+      touch(replaceIndex === null ? "添加 LoRA" : "替换 LoRA");
+      if (replaceIndex === null) g.loras[pass].push({ lora: file, strength: 1 }); else g.loras[pass][replaceIndex].lora = file;
+      render(); changed();
+      if (s.globalLoras[pass].some((l) => l.lora === file)) DT.toast("全局已经挂了这个 LoRA，会叠加");
+    }, () => $(sel), s.globalLoras[pass]);
+  }
+
+  function pickLora(anchor, files, rows, choose, find, globals = []) {
+    const body = h(`<div class="pop-body picker-pop"><label class="search"><i class="pi pi-search"></i><input class="field" aria-label="搜索 LoRA" placeholder="搜索 LoRA 名称或路径" autofocus></label><div class="pick-list"></div></div>`);
     const list = body.querySelector(".pick-list"), q = body.querySelector("input");
     const draw = () => {
       const term = q.value.trim().toLowerCase();
-      const groups = {};
-      DT.data.loras.filter((x) => !term || x.toLowerCase().includes(term)).forEach((x) => { const dir = x.split(/[\\/]/).slice(0, -1).join("/") || "根目录"; (groups[dir] ||= []).push(x); });
-      const used = new Set(g.loras[pass].map((l) => l.lora)), glob = new Set(s.globalLoras[pass].map((l) => l.lora));
-      list.innerHTML = Object.entries(groups).map(([dir, xs]) => `<div class="pick-dir">${esc(dir)}</div>${xs.map((x) => `<button class="pick-item" data-pick="${esc(x)}" ${used.has(x) ? "disabled" : ""}>
+      const groups = Object.create(null);
+      files.filter((x) => !term || x.toLowerCase().replaceAll("\\", "/").includes(term.replaceAll("\\", "/"))).forEach((x) => { const dir = x.split(/[\\/]/).slice(0, -1).join("/") || "根目录"; (groups[dir] ||= []).push(x); });
+      const used = new Set(rows.map((l) => l.lora)), glob = new Set(globals.map((l) => l.lora));
+      list.scrollTop = 0;
+      list.innerHTML = Object.entries(groups).map(([dir, xs]) => `<div class="pick-dir">${esc(dir)}</div>${xs.map((x) => `<button class="pick-item" title="${esc(x)}" data-pick="${esc(x)}" ${used.has(x) ? "disabled" : ""}>
         <span>${esc(M.loraName(x))}</span>${used.has(x) ? `<span class="t3">已添加</span>` : glob.has(x) ? `<span class="t3 is-warn" data-tip="全局已经挂了这个 LoRA，会叠加">全局已有</span>` : ""}</button>`).join("")}`).join("") || `<p class="t3">没有匹配的 LoRA</p>`;
     };
     q.addEventListener("input", draw);
-    q.addEventListener("keydown", (e) => { if (!DT.u.composing(e) && e.key === "Enter") list.querySelector(".pick-item:not(:disabled)")?.click(); });
+    q.addEventListener("keydown", (e) => { if(e.key==="Enter") e.stopPropagation(); if (!DT.u.composing(e) && e.key === "Enter") list.querySelector(".pick-item:not(:disabled)")?.click(); });
     list.addEventListener("click", (e) => {
       const b = e.target.closest("[data-pick]"); if (!b || b.disabled) return;
-      touch(replaceIndex === null ? "添加 LoRA" : "替换 LoRA");
-      if (replaceIndex === null) g.loras[pass].push({ lora: b.dataset.pick, strength: 1 }); else g.loras[pass][replaceIndex].lora = b.dataset.pick;
-      DT.pop.close(); render(); changed();
-      if (s.globalLoras[pass].some((l) => l.lora === b.dataset.pick)) DT.toast("全局已经挂了这个 LoRA，会叠加");
+      DT.pop.close();
+      choose(b.dataset.pick);
     });
     draw();
-    const sel = replaceIndex === null ? `#editor [data-lora-add="${pass}"]` : `#editor [data-lr-swap="${pass}:${replaceIndex}"]`;
-    DT.pop.open(anchor, body, { side: "bottom", align: "start", replace: true, find: () => $(sel) });
+    DT.pop.open(anchor, body, { side: "bottom", align: "start", replace: true, find });
     setTimeout(() => q.focus(), 20);
   }
 
@@ -4195,5 +4203,5 @@
     }
   });
 
-  DT.editor = { modelField,modelLabel,pickModel,picturePanel, render, refreshState, layoutCast, bind, generate, inheritLoras, loraReason, addImage, canAddImage, addImageReason, castDialog, includeRefs, contextHtml, setContext, refreshContext, KIND, PURPOSES };
+  DT.editor = { pickLora, modelField,modelLabel,pickModel,picturePanel, render, refreshState, layoutCast, bind, generate, inheritLoras, loraReason, addImage, canAddImage, addImageReason, castDialog, includeRefs, contextHtml, setContext, refreshContext, KIND, PURPOSES };
 })();

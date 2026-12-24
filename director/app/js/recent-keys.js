@@ -8,7 +8,7 @@
   const NAMES = {
     "Ctrl+Enter": "出草稿", "Ctrl+Shift+Enter": "直接出精修", "Alt+D": "新版本", "Ctrl+Alt+Enter": "全部生成",
     "Alt+N": "新建段", "Alt+L": "切换接续", "F2": "重命名", "Delete": "删除所选", "Ctrl+Z": "撤销", "Ctrl+Shift+Z": "重做", "Ctrl+Y": "重做",
-    "Alt+1": "切到编排", "Alt+2": "切到线索板", "Alt+3": "整理素材库", "Alt+[": "段落栏", "Alt+]": "检查器", "Alt+,": "剧集设置",
+    "Alt+1": "切到编排", "Alt+2": "切到总览", "Alt+3": "整理素材库", "Alt+[": "段落栏", "Alt+]": "检查器", "Alt+,": "剧集设置",
     "ArrowUp": "上一段", "ArrowDown": "下一段", "Enter": "展开牌堆", "Space": "看正片", "Ctrl+F": "搜索", "Ctrl+A": "全选段落", "Shift+F10": "右键菜单", "Ctrl+/": "快捷键一览",
   };
   const combo = (e) => {

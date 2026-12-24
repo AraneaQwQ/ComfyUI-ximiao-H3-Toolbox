@@ -429,7 +429,7 @@
     const body = h(`<div class="pop-body stack-pop">
       <div class="pop-title">${M.no(s, g)} ${esc(g.title || "未命名段落")}<span class="t3">${stack.length} 张${p ? ` · 都接在第 ${M.no(s, p)} 段正片后` : ""}</span></div>
       <div class="cards" role="listbox" aria-label="卡片"></div>
-      ${off ? `<button class="btn is-ghost sm off-line" data-off="1"><i class="pi pi-sitemap"></i>另有 ${off} 张在旧分支上 · 在线索板查看</button>` : ""}</div>`);
+      ${off ? `<button class="btn is-ghost sm off-line" data-off="1"><i class="pi pi-sitemap"></i>另有 ${off} 张在旧分支上 · 在总览查看</button>` : ""}</div>`);
     const box = body.querySelector(".cards");
     stack.forEach((c, i) => box.append(cardEl(s, g, c, i)));
     box.append(h(`<button class="card-add" data-draw="1" data-tip="回到编辑区，确认或修改后再生成" data-kbd="Alt+D"><i class="pi pi-plus"></i><span>新版本</span></button>`));
@@ -1070,7 +1070,7 @@
         ${st === "running" ? (DT.live ? `<div class="live" id="livePanel"></div>` : `<i class="pi pi-spinner pi-spin"></i><p>正在生成 · 精修阶段 42%</p><div class="bar"><i style="width:42%"></i></div>`)
           : st === "queued" ? `<i class="pi pi-clock"></i><p>排队中，等上一段完成后开始</p>`
           : st === "failed" ? failHtml(s, g)
-          : st === "rederive" ? `<i class="pi pi-sitemap"></i><p>上一段换了正片，这一段的旧卡留在旧分支上</p><div class="row-btns"><button class="btn is-primary" data-act="draft-here">重新出草稿</button><button class="btn" data-act="board">在线索板查看</button></div>`
+          : st === "rederive" ? `<i class="pi pi-sitemap"></i><p>上一段换了正片，这一段的旧卡留在旧分支上</p><div class="row-btns"><button class="btn is-primary" data-act="draft-here">重新出草稿</button><button class="btn" data-act="board">在总览查看</button></div>`
           : st === "blocked" ? `<i class="pi pi-ban"></i><p>前一段成功之后，这一段才能接着生成</p>`
           : `<i class="pi pi-image"></i><p>还没有版本</p>${g.prompt.trim() ? `<button class="btn is-primary" data-act="draft-here"><i class="pi pi-image"></i>出草稿</button>` : `<p class="t3">先在编辑区写好提示词</p>`}`}</div></div>${rail}`;
       if (st === "running") paintLive();
@@ -1293,7 +1293,9 @@
     return renderSwitch(off,on,all.length<2);
   }
   function renderSwitch(off,on,locked){
-    return '<div class="link-scope"><span>'+(!off&&!on?'混合接续':'全剧')+'</span><div class="motion-switch" role="group" aria-label="全剧接续">'+
+    const status = !off && !on ? '<span class="link-mixed">混合状态</span>' : '';
+    return '<div class="link-scope"><div class="link-heading"><span>接续方式</span>'+status+'</div>'+
+      '<div class="motion-switch" role="group" aria-label="全剧接续">'+
       [off,on].map((active,i)=>'<button data-bulk="'+i+'" aria-pressed="'+active+'" '+(active||locked?'disabled':'')+'>'+['全部独立','依次接续'][i]+'</button>').join('')+'</div></div>';
   }
   function pickRange(ids,id,e,initial){
@@ -1340,6 +1342,45 @@
       run:()=>changeLinks(s,chain,ids,label)
     }));
   }
+  // Keep the actual mutation plan authoritative, including downstream clears.
+  function linkNotice(s, plan, scope, summary) {
+    const all = M.segments(s), cleared = new Set(plan.clear);
+    const changes = new Map(plan.changes.map(x => [x.id, x.after]));
+    const independent = new Set(s.cards.filter(c => !c.parent && !c.virtual && !c.pending &&
+      !c.missing && c.stage !== "failed" && c.video).map(c => c.seg));
+    const custom = [], outside = [], select = [], generate = [], follow = [];
+    all.forEach((g, i) => {
+      if (changes.has(g.id) && g.after && g.after !== all[i-1]?.id) custom.push(i+1);
+      if (!cleared.has(g.id)) return;
+      const after = changes.has(g.id) ? changes.get(g.id) : g.after;
+      const list = scope && !scope.has(g.id) ? outside :
+        after ? follow : independent.has(g.id) ? select : generate;
+      list.push(i+1);
+    });
+    function line(nums, text) {
+      if (!nums.length) return "";
+      const parts = [];
+      for (let i=0; i<nums.length; i++) {
+        const start = nums[i];
+        while (nums[i+1] === nums[i]+1) i++;
+        const end = nums[i];
+        parts.push(end > start+1 ? start+"–"+end : end > start ? start+"、"+end : start);
+      }
+      const numbers = parts.join("、");
+      return numbers.length > 32
+        ? '<details><summary>'+nums.length+' 段'+text+'</summary>第 '+numbers+' 段</details>'
+        : '<p>第 '+numbers+' 段'+text+'</p>';
+    }
+    const impact = line(custom,plan.changes.some(x => x.after) ? "的自定义接续将改为接续上一段。" : "的自定义接续将断开。") +
+      line(generate,"将取消正片选择。要作为独立段使用，需重新生成。") +
+      line(select,"将取消正片选择，可改选已有的独立版本。") +
+      line(follow,"将取消正片选择，请按新的接续关系选用或生成版本。") +
+      line(outside,"在范围外，也会因依赖这些段落而取消正片选择。");
+    return { body: summary, tone: impact ? "warn" : "info",
+      extra: '<div class="link-impact">'+impact+
+        '<p class="t3">已生成的视频、素材和提示词都会保留，不会自动生成。</p></div>' };
+  }
+
   async function changeLinks(s,chain,ids=null,label="全剧",dialog=null){
     if(!s||S()!==s)return;
     const p=M.relationPlan(s,chain,ids);
@@ -1349,9 +1390,16 @@
     const unsupported=()=>chain&&DT.data.workflows.find(w=>w.id===s.workflow)?.canContinue===false;
     if(unsupported())return DT.toast("当前工作流不支持接续");
     const title=label+(chain?"依次接续":"断开接续");
-    const note=chain?(ids?"按编排顺序连接相邻段落，各连续区间首段保留原接续。":"跨场、跨幕连接，首段独立。"):"仅断开范围内段落的上游连接。";
-    const ok=await DT.confirm({title:title+"？",tone:"warn",ok:"确认应用",
-      body:note+"将覆盖 "+p.changes.length+" 段的接续设置，包括自定义连接。"+(p.clear.length?"其中及后续共 "+p.clear.length+" 段需重新选正片。":"")+"保留历史版本、素材和提示词，不自动生成。"});
+    const count = ids ? ids.size : M.segments(s).length;
+    const linked = new Set(M.segments(s).filter(g => g.after).map(g => g.id));
+    const changed = p.changes.filter(x => linked.has(x.id)).length;
+    const actions = chain ? [p.changes.length-changed && "新增 "+(p.changes.length-changed)+" 处接续",
+      changed && "改接 "+changed+" 处"].filter(Boolean).join("，") : "断开 "+changed+" 处接续关系";
+    const summary = label+(label==="所选"?"":"共")+" "+count+" 段，将"+actions+"。"+
+      (chain && ids ? "每个连续区间的首段保持原设置。" : "");
+    const ok=await DT.confirm({...linkNotice(s,p,ids,summary),
+      title:chain ? title+"？" : ids ? "断开"+label+"段落的接续？" : "将全剧改为独立生成？",
+      ok:chain?"确认接续":"确认断开"});
     if(!ok)return;
     if(S()!==s||unsupported()||p.signature!==M.relationPlan(s,chain,ids).signature)return DT.toast("剧集状态已变化，请重新确认");
     DT.history.push(title);
@@ -1390,7 +1438,7 @@
       { label: "复制段落", icon: "pi-copy", run: () => duplicateSeg(id) },
       { label: "沿用上段 LoRA", icon: "pi-sliders-v", disabled: !!reasonLo, reason: reasonLo, run: () => DT.editor.inheritLoras(id) },
       "-",
-      { label: "在线索板中显示", icon: "pi-sitemap", kbd: "Alt+2", run: () => { s.ui.seg = id; setView("board"); } },
+      { label: "在总览中显示", icon: "pi-sitemap", kbd: "Alt+2", run: () => { s.ui.seg = id; setView("board"); } },
       "-",
       { label: many ? `删除 ${n} 段` : "删除段落", icon: "pi-trash", danger: true, kbd: "Delete", run: () => deleteSegs(many || [id]) },
     ];
@@ -1551,11 +1599,18 @@
     if (g.job) { DT.toast("这一段正在生成或排队，等它结束再切换接续"); return; }
     const n = M.linkCards(s, g);
     if (n && !DT.data.prefs.noLinkAsk) {
+      const after = on ? prev.id : null;
+      const clears = g.cover && !M.stack(s,{...g,after}).some(c => c.id === g.cover);
+      const plan = {changes:[{id,after}], clear:clears?[id]:[]};
+      const signature = M.relationPlan(s,on).signature;
       const ok = await DT.confirm({
-        title: on ? `让第 ${M.no(s, g)} 段接续第 ${M.no(s, prev)} 段？` : `让第 ${M.no(s, g)} 段从头生成？`,
-        body: `切换只影响之后的生成。现有 ${n} 张卡留在旧分支上，这一段需要重新生成。`, ok: on ? "接续" : "改为全新段落", icon: "pi-exclamation-triangle", tone: "warn",
+        ...linkNotice(s,plan,null,"仅调整第 "+M.no(s,g)+" 段的接续设置。"),
+        title: on ? `让第 ${M.no(s,g)} 段接续第 ${M.no(s,prev)} 段？` : `将第 ${M.no(s,g)} 段改为独立生成？`,
+        ok: on ? "确认接续" : "确认断开",
       });
       if (!ok) return;
+      if (S()!==s || M.seg(s,id)!==g || signature!==M.relationPlan(s,on).signature)
+        return DT.toast("剧集状态已变化，请重新确认");
     }
     DT.history.push(on ? "接续上一段" : "改为全新段落");
     const focused = document.activeElement?.dataset.join === id;

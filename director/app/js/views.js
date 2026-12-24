@@ -118,25 +118,38 @@
     const gaps=items.filter(x=>!x.cover);
     const art=c=>c?.img?`<img loading="lazy" src="${esc(DT.u.img(c))}" alt="">`:'<i class="pi pi-video"></i>';
     const num=n=>String(n+1).padStart(2,"0");
-    const cols=items.map(({g,i,stack,cover,state,title})=>{
+    const routeGroups=[];
+    items.forEach(({g},i)=>{
+      if(i && g.after===items[i-1].g.id) routeGroups.at(-1).push(i);
+      else routeGroups.push([i]);
+    });
+    const tilesByIndex=items.map(({g,i,stack,cover,state,title})=>{
       const prev=items[i-1],linked=prev && prev.g.id===g.after;
       const join=linked?(cover && prev.cover && cover.parent===prev.cover.id?"connected":"broken"):"";
       return `<div class="route-step ${join}" data-ov-seg="${esc(g.id)}">
         <button data-route="${i}" title="${esc(title)}" aria-pressed="${i===index}">
         <span class="route-name"><b>${num(i)}</b><strong>${esc(title)}</strong></span>
         <span class="route-art ${cover?"":"vacant"}">${cover?art(cover):'<i class="pi pi-inbox"></i>暂缺正片'}</span>
-        <span class="route-caption"><b>${cover?"V"+(stack.indexOf(cover)+1)+" · ":""}${esc(state)}</b><span>${!g.after?"独立":linked?"接续":"接第 "+(shots.findIndex(x=>x.id===g.after)+1||"未知")+" 段"}</span></span></button></div>`;
+        <span class="route-caption"><b>${cover?"V"+(stack.indexOf(cover)+1)+" · ":""}${esc(state)}</b><span>${!g.after?"独立":linked?(join==="broken"?'<span class="route-pending" title="接续待补"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 14l-2 2a4 4 0 0 0 6 5l3-3M15 10l2-2a4 4 0 0 0-6-5L8 6M3 4l18 16"/></svg>待补</span>':"接续"):"接第 "+(shots.findIndex(x=>x.id===g.after)+1||"未知")+" 段"}</span></span></button></div>`;
+    });
+    const cols=routeGroups.map(indices=>{
+      const start=indices[0], end=indices.at(-1);
+      if(start===end)return tilesByIndex[start];
+      const label=`接续 · ${indices.length} 段`;
+      return `<div class="route-chain" role="group" aria-label="${label}，第 ${start+1} 至 ${end+1} 段">
+        <div class="chain-label"><i class="pi pi-link" aria-hidden="true"></i>${label}<span>${num(start)} – ${num(end)}</span></div>
+        ${indices.map(i=>tilesByIndex[i]).join("")}</div>`;
     }).join("");
     fv.innerHTML=`<div class="route-line" data-series="${esc(s.id)}">
       <div class="ov-tools"><h2>当前路线</h2><span class="t2">正片 ${items.length-gaps.length} / ${items.length} 段</span>
         ${gaps.length?`<button class="btn sm" data-gap>定位缺片 · ${gaps.length}</button>`:""}
         <span class="sep"></span><button class="btn sm" data-board-results>生成结果</button><button class="btn sm" data-export-routes><i class="pi pi-download"></i> 导出分支</button><button class="btn sm" data-ov-preview ${items.length===gaps.length?"disabled":""}>预览成片</button></div>
       <div class="route-main"><div class="route-panel">
-        <div class="route-head"><strong>段落顺序</strong><span class="t2">实线接续 · 虚线待补</span><span class="sep"></span>
+        <div class="route-head"><strong>段落顺序</strong><span class="t2">同组依次接续</span><span class="sep"></span>
         <button class="btn sm" data-paths aria-expanded="false">历史路线 <span></span> <i class="pi pi-chevron-down"></i></button><button class="btn sm" data-current>定位编排段</button>
         <button class="icon-btn" data-step="-1" aria-label="上一段"><i class="pi pi-chevron-left"></i></button>
         <button class="icon-btn" data-step="1" aria-label="下一段"><i class="pi pi-chevron-right"></i></button></div>
-        <div class="ov-scroll"><div class="route-track">${cols||"还没有段落"}</div><div class="route-history path-drawer" inert><div></div></div></div><div class="path-actions" hidden></div></div>
+        <div class="ov-scroll"><div class="route-track">${cols||"还没有段落"}</div><div class="route-history path-drawer" inert><div></div></div></div><input type="range" min="0" step="1" class="route-pan" aria-label="横向浏览段落" hidden><div class="path-actions" hidden></div></div>
         <section class="route-panel route-detail" ${items.length?"":"hidden"}></section></div></div>`;
     const root=fv.querySelector(".route-line"),scroll=root.querySelector(".ov-scroll"),detail=root.querySelector(".route-detail");
     const buttons=[...root.querySelectorAll("[data-route]")];
@@ -154,7 +167,7 @@
       const dx=b.getBoundingClientRect().left-scroll.getBoundingClientRect().left;
       if(first && oldScroll!=null)scroll.scrollLeft=oldScroll;
       else if(dx<3||dx+b.offsetWidth>scroll.clientWidth-3)
-        scroll.scrollBy({left:dx-4-Math.floor((count-1)/2)*(b.offsetWidth+28),behavior:first||reduce?"instant":"smooth"});
+        scroll.scrollBy({left:dx-(scroll.clientWidth-b.offsetWidth)/2,behavior:first||reduce?"instant":"smooth"});
       tiles=(list,old)=>list.map((c,j)=>{
         const playable=c.video&&!c.virtual&&!c.pending&&!c.missing&&c.stage!=="failed";
         const label=(old?"历史 ":"V")+(j+1)+" · "+(c.pending?"生成中":c.missing||c.virtual||c.stage==="failed"?"不可用":c.stage==="final"?"精修":"草稿");
@@ -167,9 +180,29 @@
         <p class="t2">当前路线 · ${stack.length} 版　点击预览</p><div class="route-takes">${tiles(stack,false)||'<span class="t2">暂无当前路线版本</span>'}</div>
         ${history.length?`<button class="btn sm" data-history aria-expanded="false">历史版本 · ${history.length} <i class="pi pi-chevron-down"></i></button><div class="route-history" inert><div><div class="route-takes"></div></div></div>`:""}`;
     }
+    const pan=root.querySelector(".route-pan");
+    function syncPan(){
+      const max=scroll.scrollWidth-scroll.clientWidth;
+      pan.hidden=max<=1;
+      pan.max=max;
+      pan.value=scroll.scrollLeft;
+      scroll.classList.toggle("has-left",scroll.scrollLeft>1);
+      scroll.classList.toggle("has-right",scroll.scrollLeft<max-1);
+    }
+    pan.oninput=()=>{scroll.scrollLeft=Number(pan.value)};
+    scroll.addEventListener("scroll",syncPan,{passive:true});
+    scroll.addEventListener("wheel",e=>{
+      if(e.ctrlKey||e.metaKey||e.altKey||e.shiftKey||Math.abs(e.deltaX)>=Math.abs(e.deltaY))return;
+      const dx=e.deltaY*(e.deltaMode===1?32:e.deltaMode===2?scroll.clientWidth:1);
+      const old=scroll.scrollLeft;
+      scroll.scrollLeft+=dx;
+      if(scroll.scrollLeft!==old)e.preventDefault();
+    },{passive:false});
     const count=Math.max(1,Math.min(8,Math.floor((scroll.clientWidth+20)/230)));
-    root.style.setProperty("--step-width",Math.min(264,Math.max(174,(scroll.clientWidth-8-28*(count-1))/count))+"px");
-    show(index,restore,true);DT.desk.paintBatch();
+    root.style.setProperty("--step-width",Math.min(264,Math.max(174,(scroll.clientWidth-24-28*(count-1))/count))+"px");
+    show(index,restore,true);
+    syncPan();
+    new ResizeObserver(syncPan).observe(scroll);DT.desk.paintBatch();
     if(!items.length)root.querySelectorAll("[data-step],[data-current]").forEach(b=>b.disabled=true);
     root.addEventListener("keydown",e=>{
       if(!e.target.closest("[data-route]")||e.altKey||e.ctrlKey||e.metaKey)return;
@@ -261,10 +294,11 @@
         const bySeg=new Map(path.map((x,k)=>[x.seg,k]));
         return `<div class="route-track">${items.map(({g,i})=>{
           const k=bySeg.get(g.id),v=path[k];
-          if(!v)return '<div class="route-step route-blank">—</div>';
+          const group=i && g.after===items[i-1].g.id?"connected":"";
+          if(!v)return `<div class="route-step route-blank ${group}">—</div>`;
           const same=g.cover===v.id;
           const record=s.cards.filter(x=>x.seg===g.id&&!x.virtual).sort((a,b)=>a.at-b.at).indexOf(v)+1;
-          return `<div class="route-step ${k&&path[k-1].seg===shots[i-1]?.id?"connected":""}"><button class="path-tile" data-path="${j}-${k}" aria-pressed="false">
+          return `<div class="route-step ${group}"><button class="path-tile" data-path="${j}-${k}" aria-pressed="false">
             <span class="route-art">${art(v)}</span><span>第 ${i+1} 段 · 记录 ${record}<br><small>${same?"当前正片":v.stage==="final"?"精修":"草稿"}</small></span></button></div>`;
         }).join("")}</div>`;
       }).join("");
@@ -332,7 +366,7 @@
       <div class="bd-world" style="width:${width}px;height:${height}px">
         <svg class="bd-svg" width="${width}" height="${height}">${wires}</svg>${cards}</div>
       <div class="bd-heads"><div class="bd-heads-in">${segs.map((g, i) => `<div class="bd-col${g.id === s.ui.seg ? " is-cur" : ""}" data-i="${i}" data-tip="${esc(`第 ${M.no(s, g)} 段 · ${g.title || "未命名"}`)}"><span>${M.no(s, g)}</span><em>${esc(g.title || "未命名")}</em></div>`).join("")}</div></div>
-      <div class="bd-tools glass"><b>线索板</b><span class="sep"></span>
+      <div class="bd-tools glass"><b>总览</b><span class="sep"></span>
         <button class="btn sm" data-board-results>生成结果</button>
         <button class="icon-btn sm" data-bz="out" data-tip="缩小"><i class="pi pi-search-minus"></i></button><span class="bd-zoom">${Math.round(boardView.k * 100)}%</span>
         <button class="icon-btn sm" data-bz="in" data-tip="放大"><i class="pi pi-search-plus"></i></button>
@@ -986,18 +1020,17 @@
       if (t === "lora") {
         // Turbo LoRA first (one file, both passes), then the per-pass global lists (§5.11).
         const wf = DT.data.workflows.find((w) => w.id === s.workflow), def = wf && wf.turbo, cur = turboOf(s);
-        const files = [...new Set([...(def ? [def.lora] : []), ...DT.data.turbos, ...(cur ? [cur.lora] : [])])];
         const turbo = def ? `<div class="st-group"><div class="st-gh"><b>Turbo LoRA</b><span class="t3">一采二采共用 · 默认取自工作流 API</span>
             ${turboChanged(s) ? `<button class="btn is-ghost sm" data-turbo-reset="1">恢复工作流默认</button>` : ""}</div>
-          <div class="st-turbo"><select class="field" data-turbo="lora" aria-label="Turbo LoRA 文件">${files.map((x) => `<option value="${esc(x)}"${x === cur.lora ? " selected" : ""}>${esc(M.loraName(x))}</option>`).join("")}</select>
+          <div class="st-turbo"><button class="field lora-search" data-search-pass="turbo" title="${esc(cur.lora)}"><i class="pi pi-search"></i> ${esc(M.loraName(cur.lora))}</button>
             <label class="st-num"><span class="t3">强度</span><input class="field" type="number" min="0" max="2" step="0.05" value="${(+cur.strength).toFixed(2)}" data-turbo="strength" aria-label="Turbo LoRA 强度"></label></div></div>`
           : `<div class="st-group is-off"><div class="st-gh"><b>Turbo LoRA</b></div><p class="t3">这个工作流 API 没有 Turbo LoRA 节点。</p></div>`;
         const none = wf && wf.noLora;
         const line = (pass, name) => `<div class="st-group"><div class="st-gh"><b>${name}</b><span class="t3">${s.globalLoras[pass].length ? `${s.globalLoras[pass].length} 个` : "没有"}</span></div>
-          ${s.globalLoras[pass].map((l, i) => `<div class="st-lrow${DT.data.loras.length && !DT.data.loras.includes(l.lora) ? " is-missing" : ""}"><span title="${esc(l.lora)}">${esc(M.loraName(l.lora))}</span>
+          ${s.globalLoras[pass].map((l, i) => `<div class="st-lrow${DT.data.loras.length && !DT.data.loras.includes(l.lora) ? " is-missing" : ""}"><button class="lora-search" data-search-pass="${pass}:${i}" title="${esc(l.lora)}">${esc(M.loraName(l.lora))} <i class="pi pi-angle-down"></i></button>
           <input type="range" min="-2" max="2" step="0.05" value="${l.strength}" data-gl="${pass}:${i}"><b class="t2">${(+l.strength).toFixed(2)}</b>
           <button class="icon-btn sm" data-glrm="${pass}:${i}" data-tip="移除"><i class="pi pi-times"></i></button></div>`).join("")}
-          <select class="field sm st-add" data-gladd="${pass}"><option value="">＋ 添加 LoRA…</option>${DT.data.loras.filter((x) => !s.globalLoras[pass].some((l) => l.lora === x)).map((x) => `<option value="${esc(x)}">${esc(M.loraName(x))}</option>`).join("")}</select></div>`;
+          <button class="btn sm st-add" data-search-pass="${pass}"><i class="pi pi-search"></i> 搜索添加 LoRA</button></div>`;
         el.innerHTML = `${turbo}${none ? `<p class="t3 st-note">这个工作流 API 没有“一采lora”“二采lora”加载器，不能挂辅助 LoRA。</p>`
           : `<p class="t3 st-note">全局 LoRA 用在这部剧集的每一段；只在部分段落需要的，放到段落里。</p><div class="st-pair">${line("first", "一采")}${line("second", "二采")}</div>`}`;
       }
@@ -1025,6 +1058,29 @@
       const mb=e.target.closest("[data-model-pick]");
       if(mb)return DT.editor.pickModel(mb,s,null,()=>{draw("general");DT.editor.render();body.querySelector("[data-model-pick]")?.focus()});
       if (e.target.closest("[data-imp]")) return importWorkflow(w=>setTimeout(()=>switchWorkflow(w),0));
+      const anchor = e.target.closest("[data-search-pass]");
+      if (anchor) {
+        const key = anchor.dataset.searchPass, [pass, index] = key.split(":");
+        const find = () => body.querySelector(`[data-search-pass="${key}"]`);
+        if (pass === "turbo") {
+          const def = DT.data.workflows.find(w => w.id === s.workflow)?.turbo, cur = turboOf(s);
+          if (!def || !cur) return;
+          const files = [...new Set([def.lora, ...DT.data.turbos, cur.lora].filter(Boolean))];
+          return DT.editor.pickLora(anchor, files, [cur], file => {
+            DT.history.push("修改 Turbo LoRA");
+            s.turbo = { ...cur, lora: file };
+            if (!turboChanged(s)) delete s.turbo;
+            draw("lora"); DT.desk.render();
+          }, find);
+        }
+        const rows = s.globalLoras[pass];
+        return DT.editor.pickLora(anchor, DT.data.loras, rows, file => {
+          DT.history.push(index == null ? "添加全局 LoRA" : "替换全局 LoRA");
+          if (index == null) rows.push({ lora: file, strength: 1 });
+          else rows[index].lora = file;
+          draw("lora"); DT.desk.refresh();
+        }, find);
+      }
       const rm = e.target.closest("[data-glrm]"); if (rm) { DT.history.push("移除全局 LoRA"); const [p, i] = rm.dataset.glrm.split(":"); s.globalLoras[p].splice(+i, 1); draw("lora"); DT.desk.refresh(); }
       if (e.target.closest("[data-turbo-reset]")) { DT.history.push("恢复 Turbo LoRA"); delete s.turbo; draw("lora"); DT.desk.render(); }
     });
@@ -1047,7 +1103,6 @@
         DT.history.push("修改 Clip Bin 项目"); s.project = t.value;
         DT.toast("之后的生成会存进这个 Clip Bin 项目");
       } else if (t.dataset.s) { DT.history.push("修改剧集设置"); s[t.dataset.s] = t.value; DT.desk.render(); }
-      if (t.dataset.gladd && t.value) { DT.history.push("添加全局 LoRA"); s.globalLoras[t.dataset.gladd].push({ lora: t.value, strength: 1 }); draw("lora"); DT.desk.refresh(); }
       if (t.dataset.turbo) {
         DT.history.push("修改 Turbo LoRA");
         const v = turboOf(s); s.turbo = { ...v, [t.dataset.turbo]: t.dataset.turbo === "strength" ? Math.round(clamp(+t.value || 0, 0, 2) * 100) / 100 : t.value };
@@ -1176,7 +1231,7 @@
       ["生成", [["Ctrl+Enter", "出草稿"], ["Ctrl+Shift+Enter", "直接出精修"], ["Alt+D", "新版本"], ["Ctrl+Alt+Enter", "全部生成"]]],
       ["提示词", [["Ctrl+D", "添加 / 取消对白结构"], ["@", "引用素材"], ["#", "插入对白"]]],
       ["编排", [["Alt+N", "新建段"], ["Alt+L", "切换接续"], ["F2", "重命名"], ["Delete", "删除所选"], ["Ctrl+Z / Ctrl+Y", "撤销 / 重做"]]],
-      ["导航", [["Alt+1 / 2", "编排 / 线索板"], ["Alt+3", "整理素材库"], ["Alt+[ / ]", "段落栏 / 检查器"], ["Alt+,", "剧集设置"], ["↑ / ↓", "切换段落"], ["Enter", "展开牌堆"], ["Ctrl+F", "搜索"], ["Shift+F10", "右键菜单"], ["Ctrl+/", "打开快捷键一览"], ["Esc", "关闭 / 返回"]]],
+      ["导航", [["Alt+1 / 2", "编排 / 总览"], ["Alt+3", "整理素材库"], ["Alt+[ / ]", "段落栏 / 检查器"], ["Alt+,", "剧集设置"], ["↑ / ↓", "切换段落"], ["Enter", "展开牌堆"], ["Ctrl+F", "搜索"], ["Shift+F10", "右键菜单"], ["Ctrl+/", "打开快捷键一览"], ["Esc", "关闭 / 返回"]]],
       ["播放器", [["Space", "播放 / 暂停"], [", / .", "上一帧 / 下一帧"], ["← / →", "后退 / 前进 1 秒"], ["S", "截帧"]]],
     ];
     const kbd = (k) => k.split(" / ").map((x) => x.split("+").map((y) => `<kbd class="key">${esc(y)}</kbd>`).join("<i>+</i>")).join("<i>/</i>");
