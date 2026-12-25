@@ -332,8 +332,8 @@
       body += `</div></section>`;
     }
     const markup = `
-      <div class="side-h"><label class="search"><i class="pi pi-search"></i><input class="field" placeholder="搜索段落或提示词" value="${esc(ui.filter)}" aria-label="搜索段落"></label>
-        <button class="icon-btn" data-collapse="left" data-tip="收起段落栏" aria-label="收起段落栏" data-kbd="Alt+[" aria-expanded="true" aria-controls="sideBody"><i class="pi pi-angle-double-left" aria-hidden="true"></i></button>
+      <div class="side-h"><button class="icon-btn" data-collapse="left" data-tip="收起段落栏" aria-label="收起段落栏" data-kbd="Alt+[" aria-expanded="true" aria-controls="sideBody"><i class="pi pi-angle-double-left" aria-hidden="true"></i></button>
+        <label class="search"><i class="pi pi-search"></i><input class="field" placeholder="搜索段落或提示词" value="${esc(ui.filter)}" aria-label="搜索段落"></label>
         ${densityHtml()}${chainControls(s)}</div>
       <div class="side-body" id="sideBody" role="region" aria-label="段落">${body || `<div class="empty sm"><p>没有匹配的段落</p></div>`}
         ${q ? "" : `<button class="add-row is-act" data-act="add-act"><i class="pi pi-plus"></i>新建幕</button>`}</div>
@@ -1123,7 +1123,7 @@
     }
     const ab=ui.pmode==="ab";
     const head = `<div class="insp-h"><span class="t2">检查器</span><button class="btn sm is-ghost" data-act="clip-pack"><i class="pi pi-folder"></i> 片段 ZIP</button>
-      <button class="icon-btn sm" data-collapse="right" data-tip="收起检查器" aria-label="收起检查器" data-kbd="Alt+]" aria-expanded="true" aria-controls="inspBody"><i class="pi pi-angle-double-right" aria-hidden="true"></i></button></div>`;
+      <button class="icon-btn" data-collapse="right" data-tip="收起检查器" aria-label="收起检查器" data-kbd="Alt+]" aria-expanded="true" aria-controls="inspBody"><i class="pi pi-angle-double-right" aria-hidden="true"></i></button></div>`;
     const rail = `<div class="insp-rail"><button class="icon-btn" data-collapse="right" data-tip="展开检查器" aria-label="展开检查器" data-kbd="Alt+]" aria-expanded="false" aria-controls="inspBody"><i class="pi pi-angle-double-left" aria-hidden="true"></i></button>
       ${c && c.img ? `<img class="rail-thumb" src="${DT.u.img(c)}" alt="" data-tip="正片">` : ""}</div>`;
     if (!c) {
