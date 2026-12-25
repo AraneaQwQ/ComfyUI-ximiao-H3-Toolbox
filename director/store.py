@@ -356,6 +356,34 @@ def template_name(name: Any) -> str:
     return safe
 
 
+def _number_takes(board):
+    # Server-owned high water marks survive even the deletion of a shot's last card.
+    raw = board.get("take_counters")
+    counters = (
+        {sid: n for sid, n in raw.items() if isinstance(sid, str) and type(n) is int and n > 0}
+        if isinstance(raw, dict) else {}
+    )
+    board["take_counters"] = counters
+    pending = []
+    seen = set()
+    for card in board["cards"].values():
+        sid, number = card.get("shot"), card.get("take_no")
+        if not isinstance(sid, str) or not sid:
+            continue
+        if type(number) is int and number > 0 and (sid, number) not in seen:
+            seen.add((sid, number))
+            counters[sid] = max(counters.get(sid, 0), number)
+        else:
+            pending.append(card)
+    # Stable ties preserve legacy takes.json and clip import order.
+    def _created_at(card):
+        ts = card.get("created_at")
+        return float(ts) if isinstance(ts, (int, float)) and not isinstance(ts, bool) else 0.0
+    for card in sorted(pending, key=_created_at):
+        sid = card["shot"]
+        counters[sid] = card["take_no"] = counters.get(sid, 0) + 1
+
+
 def board_takes(board):
     takes = {}
     for cid, card in board["cards"].items():
@@ -509,6 +537,7 @@ class Store:
                 board = self._write(upgraded)
             elif board.get("version") != BOARD_VERSION:
                 raise StoreError("不支持这个剧集的数据版本。")
+            _number_takes(board)  # Read-only migration until the next normal write.
             return board
 
     def _migrate_workflow_settings(self, board):
@@ -562,6 +591,7 @@ class Store:
             logging.getLogger(__name__).warning("Could not cache shelf summary for %s", board["id"])
 
     def _write(self, board, bump=False):
+        _number_takes(board)
         if bump:
             board.update(revision=board["revision"] + 1, updated_at=time.time())
         path = os.path.join(self._board_dir(board["id"]), "board.json")
@@ -619,7 +649,7 @@ class Store:
                 if want != old.get("take") and want and cards.get(want, {}).get("shot") != shot["id"]:
                     want = old.get("take")
                 shot.update(take=want, explicit_cover=True)
-            board.update(cards=cards, id=board_id, revision=current["revision"],
+            board.update(cards=cards, take_counters=dict(current["take_counters"]), id=board_id, revision=current["revision"],
                          edit_revision=current.get("edit_revision", current["revision"]),
                          created_at=current.get("created_at") or current["updated_at"])
             if current.get("pending_jobs"):

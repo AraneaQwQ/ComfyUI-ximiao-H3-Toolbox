@@ -25,6 +25,43 @@ FINISHED = ("done", "failed", "cancelled", "blocked")
 KEEP_FINISHED = 300
 
 
+def _batch_conflicts(board, planned, covers, clips, wanted):
+    """Compare only known sizes. A planned parent supplies its new output."""
+    from ..refs.core import plan_size, scaled_size
+    from .compose import shot_passes, FLOW_DUAL
+
+    def size(shot, second):
+        p = {**board.get("defaults", {}), **shot, **board.get("global_rules", {}).get("picture", {})}
+        try:
+            first = plan_size(p["ratio"], p["orientation"], p["megapixels"],
+                              p.get("custom_width", 1344), p.get("custom_height", 768))
+            return tuple(scaled_size(*first, p["upscale"])) if second else tuple(first)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return None
+
+    fresh = {s["id"]:s for s,a in planned if a != "refine"}
+    conflicts = []
+    for shot, action in planned:
+        parent = shot.get("after")
+        if not parent or action == "refine":
+            continue
+        for second in ([False, True] if action == "full" and shot_passes(board, shot) == FLOW_DUAL else [False]):
+            if parent in fresh:
+                before = size(fresh[parent], second)
+            else:
+                shape = clips.get(covers.get(parent), {}).get("second_shape" if second else "first_shape")
+                if not isinstance(shape, list) or len(shape)!=5 or not all(type(v) is int and v>0 for v in shape):
+                    continue
+                before = (shape[4]*16, shape[3]*16)
+            after = size(shot, second)
+            if before and after and before != after:
+                conflicts.append(dict(parent=parent, shot=shot["id"], before=before, after=after,
+                                      stage="精修" if second else "草稿", external=wanted is not None and parent not in wanted,
+                                      existing=parent not in fresh))
+                break
+    return conflicts
+
+
 class Runner:
     """client: submit(graph)->(prompt_id|None, error|None), status(prompt_id)->dict, cancel(prompt_id)."""
 
@@ -298,11 +335,53 @@ class Runner:
                 if kind != "refine" and parent in selected and parent not in seen:
                     raise StoreError("批量接续的来源段必须排在后续段之前。")
                 seen.add(shot["id"])
+            conflicts = _batch_conflicts(board, planned, covers, clips, wanted)
+            if conflicts and not preview:
+                raise StoreError("接续分辨率不一致，请核对画面设置后重新确认排队。")
             jobs = [] if preview else self._make_jobs(board, planned, None, covers)
+            if redo:
+                # Replacing a chain head invalidates its old descendants. Those
+                # jobs must expect empty slots, not their former selections.
+                for job, (shot, _) in zip(jobs, planned):
+                    if shot["take"] and shot.get("after") not in selected:
+                        job["replace_take"] = shot["take"]
             self._persist_jobs(jobs)
-            return {"jobs": jobs, "skipped": skipped,
+            return {"jobs": jobs, "skipped": skipped, "conflicts": conflicts,
                     "plan": [{"shot": s["id"], "action": a,
                               **({"skip_draft_decode": True} if skips_draft_decode(board, s, a) else {})} for s, a in planned]}
+
+    def cancel_batch(self, board, ids, include_active):
+        # Only touch the confirmed snapshot. Recheck waiting status under the
+        # scheduler lock: a job may have started while the dialog was open.
+        if (not isinstance(board, str) or not board.strip() or type(include_active) is not bool
+                or not isinstance(ids, list) or not ids or not all(isinstance(i, str) and i for i in ids)):
+            raise StoreError("取消范围无效，请刷新队列。")
+        wanted = set(ids)
+        states = ("waiting", "submitting", "queued", "running") if include_active else ("waiting",)
+        with self._lock:
+            selected = [j for j in self.jobs if j["id"] in wanted and j["state"] in states
+                        and (board == "*" or j["board"] == board)]
+            prompts = {j["prompt_id"] for j in selected if j["state"] in ("queued", "running") and j.get("prompt_id")}
+            if selected:
+                previous = self.jobs
+                originals = [(j, dict(j)) for j in selected]
+                try:
+                    for job in selected:
+                        self._finish(job, "cancelled", "已取消。", save=False)
+                    self._save()
+                except Exception:
+                    self.jobs = previous
+                    for job, old in originals:
+                        job.clear()
+                        job.update(old)
+                    raise
+        # In-flight submissions are handled by step() when their receipt arrives.
+        for prompt in prompts:
+            self.client.cancel(prompt)
+        if selected:
+            self._changed()
+            self._wake.set()
+        return {"cancelled": len(selected), "skipped": len(wanted) - len(selected)}
 
     def cancel(self, job_id: str) -> Dict[str, Any]:
         with self._lock:

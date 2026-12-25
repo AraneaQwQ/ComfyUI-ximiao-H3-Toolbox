@@ -56,8 +56,7 @@
           if(!id)return "空位";
           const v=M.card(s,id);
           if(!v)return "缺失";
-          const list=s.cards.filter(x=>x.seg===g.id&&!x.virtual).sort((a,b)=>a.at-b.at);
-          return "记录 "+(list.indexOf(v)+1);
+          return "V"+M.takeNo(s,v);
         };
         changes.push("第 "+(i+1)+" 段　"+label(g.cover)+" → "+label(next.cover)+(g.after!==next.after?" · 接续变更":""));
       }
@@ -69,29 +68,29 @@
 
   let restoring=false;
   function confirmRoute(s,path,target,continuing){
-    const plan=routeChange(s,path,target);
+    const origin=viewName, plan=routeChange(s,path,target);
     if(!plan||plan.busy||restoring)return DT.toast("路线不可用或相关段落有任务，请稍后重试");
     const shots=M.segments(s),n=shots.findIndex(g=>g.id===target.seg);
     const next=shots[n+1];
     if(continuing&&(!next||next.after!==target.seg))return DT.toast("下一段为独立段落，未改变接续");
     const body=h(`<div class="route-impact"><p>将同步所需前序版本。原片保留，不提交生成任务。</p>
       ${plan.changes.map(x=>`<p><b>${esc(x)}</b></p>`).join("")||"<p>当前已经采用此版本。</p>"}
-      <p class="t2">记录按段内全部版本的生成顺序编号。${continuing?"确认后打开第 "+(n+2)+" 段编排。":""}</p></div>`);
-    DT.dialog.open({title:continuing?"从第 "+(n+1)+" 段继续？":target===path.at(-1)?"恢复这条历史路线？":"采用到第 "+(n+1)+" 段？",body,width:490,buttons:[
+      <p class="t2">${continuing?"确认后打开第 "+(n+2)+" 段编排。":""}</p></div>`);
+    DT.dialog.open({title:continuing?"从第 "+(n+1)+" 段继续？":origin!=="board"?"采用此版本及所需上游？":target===path.at(-1)?"恢复这条历史路线？":"采用到第 "+(n+1)+" 段？",body,width:490,buttons:[
       {label:"取消",default:true},
       {label:continuing?"确认并继续":"确认采用",kind:"primary",risky:true,run:async()=>{
         const fresh=routeChange(s,path,target);
-        if(restoring||S()!==s||viewName!=="board"||!fresh||fresh.busy||fresh.key!==plan.key)return DT.toast("路线或任务状态已变化，请重新查看");
+        if(restoring||S()!==s||viewName!==origin||!fresh||fresh.busy||fresh.key!==plan.key)return DT.toast("路线或任务状态已变化，请重新查看");
         restoring=true;
         try{
           if(plan.changes.length){
             if(DT.live){if(!await DT.sync.line(target.id,"overview"))return;}
             else{DT.history.push("恢复历史路线");M.switchLine(s,target.id);}
           }
-          if(S()!==s||viewName!=="board")return;
+          if(S()!==s||viewName!==origin)return;
           DT.desk.refresh();
           if(continuing){DT.desk.setView("edit");DT.desk.selectSeg(next.id);}
-          else{overview($("#fullview"));DT.toast("已采用，原片已保留");}
+          else{if(origin==="board")overview($("#fullview"));else if(origin==="library")library($("#fullview"));DT.toast("已采用，原片已保留");}
         }finally{restoring=false;}
       }}
     ]});
@@ -130,7 +129,7 @@
         <button data-route="${i}" title="${esc(title)}" aria-pressed="${i===index}">
         <span class="route-name"><b>${num(i)}</b><strong>${esc(title)}</strong></span>
         <span class="route-art ${cover?"":"vacant"}">${cover?art(cover):'<i class="pi pi-inbox"></i>暂缺正片'}</span>
-        <span class="route-caption"><b>${cover?"V"+(stack.indexOf(cover)+1)+" · ":""}${esc(state)}</b><span>${!g.after?"独立":linked?(join==="broken"?'<span class="route-pending" title="接续待补"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 14l-2 2a4 4 0 0 0 6 5l3-3M15 10l2-2a4 4 0 0 0-6-5L8 6M3 4l18 16"/></svg>待补</span>':"接续"):"接第 "+(shots.findIndex(x=>x.id===g.after)+1||"未知")+" 段"}</span></span></button></div>`;
+        <span class="route-caption"><b>${cover?"V"+M.takeNo(s,cover)+" · ":""}${esc(state)}</b><span>${!g.after?"独立":linked?(join==="broken"?'<span class="route-pending" title="接续待补"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 14l-2 2a4 4 0 0 0 6 5l3-3M15 10l2-2a4 4 0 0 0-6-5L8 6M3 4l18 16"/></svg>待补</span>':"接续"):"接第 "+(shots.findIndex(x=>x.id===g.after)+1||"未知")+" 段"}</span></span></button></div>`;
     });
     const cols=routeGroups.map(indices=>{
       const start=indices[0], end=indices.at(-1);
@@ -170,7 +169,7 @@
         scroll.scrollBy({left:dx-(scroll.clientWidth-b.offsetWidth)/2,behavior:first||reduce?"instant":"smooth"});
       tiles=(list,old)=>list.map((c,j)=>{
         const playable=c.video&&!c.virtual&&!c.pending&&!c.missing&&c.stage!=="failed";
-        const label=(old?"历史 ":"V")+(j+1)+" · "+(DT.sync.recoveryCard(c)?DT.sync.recoveryLabel(DT.sync.recoveryCard(c)):c.pending?"生成中":c.missing||c.virtual||c.stage==="failed"?"不可用":c.stage==="final"?"精修":"草稿");
+        const label=(old?"历史 V":"V")+M.takeNo(s,c)+" · "+(DT.sync.recoveryCard(c)?DT.sync.recoveryLabel(DT.sync.recoveryCard(c)):c.pending?"生成中":c.missing||c.virtual||c.stage==="failed"?"不可用":c.stage==="final"?"精修":"草稿");
         return `<button class="route-take" data-ov-play="${esc(c.id)}" ${playable?"":"disabled"} aria-label="${playable?"预览":"无法播放"}${label}">
           <span class="route-art">${art(c)}${playable?'<i class="pi pi-play"></i>':""}</span>
           <span class="route-caption">${label}${c===cover?"<b>正片</b>":""}</span></button>`;
@@ -297,9 +296,9 @@
           const group=i && g.after===items[i-1].g.id?"connected":"";
           if(!v)return `<div class="route-step route-blank ${group}">—</div>`;
           const same=g.cover===v.id;
-          const record=s.cards.filter(x=>x.seg===g.id&&!x.virtual).sort((a,b)=>a.at-b.at).indexOf(v)+1;
+          const record=M.takeNo(s,v);
           return `<div class="route-step ${group}"><button class="path-tile" data-path="${j}-${k}" aria-pressed="false">
-            <span class="route-art">${art(v)}</span><span>第 ${i+1} 段 · 记录 ${record}<br><small>${same?"当前正片":v.stage==="final"?"精修":"草稿"}</small></span></button></div>`;
+            <span class="route-art">${art(v)}</span><span>第 ${i+1} 段 · V${record}<br><small>${same?"当前正片":v.stage==="final"?"精修":"草稿"}</small></span></button></div>`;
         }).join("")}</div>`;
       }).join("");
       if(previousPath){
@@ -462,7 +461,7 @@
           return `<button class="lib-card${cover ? " is-cover" : ""}" data-lc="${esc(c.id)}" aria-pressed="${libCard === c.id}">
           <span class="lib-media"><img src="${DT.u.img(c)}" alt="" draggable="false">${cover ? `<span class="pc-cover"><i class="pi pi-check"></i></span>` : ""}
             <span class="pc-stage dot is-${c.stage}">${c.stage === "final" ? "精修" : "草稿"}</span></span>
-          <span class="lib-meta"><b>${n >= 0 ? `版本 ${n + 1}` : "旧分支"}</b><span class="t3">${cover ? "正片" : `种子 ${c.seed}`}</span></span></button>`;
+          <span class="lib-meta"><b>V${M.takeNo(s,c)}${n<0?" · 旧分支":""}</b><span class="t3">${cover ? "正片" : `种子 ${c.seed}`}</span></span></button>`;
         }).join("")}</div></section>`;
     }).join("") || `<div class="empty"><p>没有符合筛选的卡片</p></div>`;
     fv.innerHTML = `<div class="lib"><div class="lib-h"><h2>生成结果</h2><span class="t3">${esc(s.project)}</span>
@@ -477,7 +476,7 @@
       const idx = M.stack(s, g).indexOf(c), cover = g.cover === c.id;
       resultInfo.innerHTML = `<div class="rm-inspect"><button class="rm-large" data-lact="look" aria-label="预览"><img src="${esc(DT.u.img(c))}" alt=""></button>
         <h3>第 ${M.no(s, g)} 段 · ${esc(g.title || "未命名")}</h3>
-        <p class="t2">${idx >= 0 ? `版本 ${idx + 1}` : "旧分支"} · ${cover ? "正片" : "备选"} · ${c.stage === "final" ? "精修" : "草稿"}</p>
+        <p class="t2">V${M.takeNo(s,c)}${idx<0?" · 旧分支":""} · ${cover ? "正片" : "备选"} · ${c.stage === "final" ? "精修" : "草稿"}</p>
         <p class="t2">种子 ${esc(c.seed)}</p>
         <div class="lib-actions"><button class="btn sm" data-lact="inspect">在检查器打开</button>
           ${cover || c.pending ? "" : '<button class="btn sm" data-lact="cover">设为正片</button>'}
@@ -735,6 +734,7 @@
       root.inert = true; desk.inert = wasInert;
       document.removeEventListener("keydown", onKey, true);
       DT.preview.open = false;
+      untrack?.();
       DT.u.focus(trigger) || DT.u.focus($("#desk [data-act=preview]"));
     };
     const wake = () => { root.classList.remove("is-idle"); clearTimeout(idle); idle = setTimeout(() => !cur().paused && !root.querySelector(".pvr-ui:focus-within") && root.classList.add("is-idle"), 2000); };
@@ -782,6 +782,7 @@
     };
     document.addEventListener("keydown", onKey, true);
     DT.preview.open = true;
+    const untrack = DT.trackLayer?.(close);
     vids[1].classList.add("is-front"); front = 1;
     show(0); wake();
     DT.u.focus(root.querySelector(".pvr-x"));
@@ -898,11 +899,60 @@
     }
   }
 
+  async function cancelBatch(seriesId) {
+    DT.pop.close();
+    const live = DT.live;
+    try {
+      const jobs = live ? (await DT.api.jobs()).jobs : DT.data.jobs.map(j => ({
+        id:j.id, board:j.series, state:j.raw?.state || j.state
+      }));
+      let request = null;
+      const confirmed = await new Promise(resolve => DT.dialog.open({
+        title:"取消生成任务？", width:460, icon:"pi-ban", tone:"warn",
+        body:`<div class="motion-switch" role="group" aria-label="取消范围"><button aria-pressed="true">当前剧集</button><button aria-pressed="false">全部剧集</button></div>
+          <p class="dlg-text" data-count aria-live="polite" style="margin-block:var(--s3)"></p>
+          <label class="dlg-text"><input type="checkbox" data-active> 同时取消提交中、已提交和正在生成的任务</label>
+          <p class="dlg-text" style="margin-top:var(--s3)">默认只取消等待中的任务。已生成版本和待核对任务保留。运行中的任务可能需要一点时间才能停止。</p>`,
+        buttons:[{label:"确认取消", kind:"primary", value:true, risky:true, disabled:true},
+                 {label:"返回", value:false, default:true}],
+        onClose:v => resolve(v === true),
+        init(root) {
+          const switches = root.querySelectorAll(".motion-switch button");
+          const active = root.querySelector("[data-active]"), ok = root.querySelector("[data-risky]");
+          let all = false;
+          function draw() {
+            switches.forEach((b,i) => b.setAttribute("aria-pressed", String(!!i === all)));
+            const scope = jobs.filter(j => all || j.board === seriesId);
+            const waiting = scope.filter(j => j.state === "waiting");
+            const busy = scope.filter(j => ["queued", "submitting", "running"].includes(j.state));
+            active.disabled = !busy.length;
+            const ids = (active.checked ? waiting.concat(busy) : waiting).map(j => j.id);
+            root.querySelector("[data-count]").textContent = `${all ? "全部剧集" : "当前剧集"}：等待 ${waiting.length} 项，提交或生成中 ${busy.length} 项。`;
+            ok.disabled = !ids.length;
+            ok.textContent = ids.length ? `确认取消 ${ids.length} 项` : "没有可取消的任务";
+            request = ids.length ? {board:all ? "*" : seriesId, ids, include_active:active.checked} : null;
+          }
+          switches.forEach((b,i) => b.onclick = () => {
+            if (all !== !!i) { all = !!i; active.checked = false; draw(); }
+          });
+          active.onchange = draw;
+          draw();
+        }
+      }));
+      if (!confirmed || !request) return;
+      if (live !== DT.live || S()?.id !== seriesId) return DT.toast("剧集已切换，请重新打开队列");
+      if (!live) return DT.toast("预览模式，未取消任务");
+      const result = await DT.api.cancelBatch(request);
+      DT.toast(`已取消 ${result.cancelled} 项` + (result.skipped ? `，状态变化跳过 ${result.skipped} 项` : ""));
+      await DT.sync.refreshJobs(true);
+    } catch (err) { DT.toast(err.message); }
+  }
+
   function queue(anchor) {
     const s = S();
     const icon = { running: "pi-spinner pi-spin", waiting: "pi-clock", failed: "pi-exclamation-triangle", blocked: "pi-ban", cancelled: "pi-times-circle", done: "pi-check-circle" };
     const body = h(`<div class="pop-body queue-pop"><div class="pop-title">任务队列</div><div class="q-list"></div>
-      <div class="pop-acts"><button class="btn sm is-ghost" data-qclear="1">清除已结束</button></div></div>`);
+      <div class="pop-acts"><button class="btn sm is-ghost" data-qbatch>全部取消</button><button class="btn sm is-ghost" data-qclear="1">清除已结束</button></div></div>`);
     const draw = () => {
       const jobs = DT.data.jobs.filter((j) => j.series === s.id);
       body.querySelector(".q-list").innerHTML = jobs.length ? jobs.map((j) => {
@@ -918,6 +968,7 @@
     };
     draw();
     body.addEventListener("click", async (e) => {
+      if (e.target.closest("[data-qbatch]")) return cancelBatch(s.id);
       const failed=e.target.closest("[data-qerror]");
       if(failed) return jobError(failed.dataset.qerror);
       const c = e.target.closest("[data-qc]"), r = e.target.closest("[data-qr]"), go = e.target.closest("[data-qgo]");
@@ -1291,5 +1342,14 @@
     return !!(def && cur && (cur.lora !== def.lora || cur.strength !== def.strength));
   }
 
-  DT.views = { handleRecovery, recoveryActions, jobError, open, close, preview, queue, seriesSettings, importWorkflow, workflowMenu, shortcuts, turboOf, turboChanged, current: () => viewName, refreshBoard: () => viewName === "board" && overview($("#fullview")) };
+  function adoptHistory(c) {
+    const s=S(), path=[], seen=new Set();
+    for(let v=M.card(s,c.id);v;v=v.parent?M.card(s,v.parent):null){
+      if(seen.has(v.seg)||!validTake(v)) return DT.toast("所需版本不可用");
+      seen.add(v.seg); path.unshift(v);
+    }
+    if(!path.length||path[0].parent) return DT.toast("找不到原接续版本");
+    confirmRoute(s,path,path.at(-1),false);
+  }
+  DT.views = { adoptHistory, handleRecovery, recoveryActions, jobError, open, close, preview, queue, seriesSettings, importWorkflow, workflowMenu, shortcuts, turboOf, turboChanged, current: () => viewName, refreshBoard: () => viewName === "board" && overview($("#fullview")) };
 })();

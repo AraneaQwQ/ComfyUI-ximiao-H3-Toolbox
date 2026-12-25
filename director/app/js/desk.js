@@ -403,7 +403,7 @@
   }
 
   function rowHtml(s, g, g0, linkUp, linkDown) {
-    const st = M.status(s, g), c = M.cover(s, g), stack = M.stack(s, g), n = stack.length;
+    const st = M.status(s, g), c = M.cover(s, g), stack = M.allTakes(s, g), n = stack.length;
     const sel = ui.sel.has(g.id), here = g0 && g.id === g0.id;
     const p = M.parentSeg(s, g), pc = p && M.cover(s, p);
     const seam = "";
@@ -430,21 +430,19 @@
 
   // ---------- card stack popover (§5.2) ----------
   function openStack(gid, anchor) {
-    const s = S(), g = M.seg(s, gid), stack = M.stack(s, g), off = M.offLine(s, g).length;
-    const p = M.parentSeg(s, g);
+    const s = S(), g = M.seg(s, gid), stack = M.allTakes(s, g), off = M.offLine(s, g).length;
     const body = h(`<div class="pop-body stack-pop">
-      <div class="pop-title">${M.no(s, g)} ${esc(g.title || "未命名段落")}<span class="t3">${stack.length} 张${p ? ` · 都接在第 ${M.no(s, p)} 段正片后` : ""}</span></div>
+      <div class="pop-title">${M.no(s, g)} ${esc(g.title || "未命名段落")}<span class="t3">${stack.length} 张${off ? ` · ${off} 张历史版本` : ""}</span></div>
       <div class="cards" role="listbox" aria-label="卡片"></div>
-      ${off ? `<button class="btn is-ghost sm off-line" data-off="1"><i class="pi pi-sitemap"></i>另有 ${off} 张在旧分支上 · 在总览查看</button>` : ""}</div>`);
+      </div>`);
     const box = body.querySelector(".cards");
-    stack.forEach((c, i) => box.append(cardEl(s, g, c, i)));
+    stack.forEach((c, i) => box.append(cardEl(s, g, c, M.takeNo(s,c)-1)));
     box.append(h(`<button class="card-add" data-draw="1" data-tip="回到编辑区，确认或修改后再生成" data-kbd="Alt+D"><i class="pi pi-plus"></i><span>新版本</span></button>`));
     body.addEventListener("click", (e) => {
       const t = e.target;
       const review = t.closest("[data-check],[data-release]");
       if (review) return DT.views.handleRecovery(review);
       if (t.closest("[data-draw]")) { DT.pop.close(); newVersion(g.id); return; }
-      if (t.closest("[data-off]")) { DT.pop.close(); setView("board"); return; }
       const a = t.closest("[data-ca]"), el = t.closest("[data-card]");
       if (a) { e.stopPropagation(); cardAction(a.dataset.ca, g, a.closest("[data-card]").dataset.card); return; }
       if (el) {
@@ -491,18 +489,25 @@
         <span class="pc-stage dot is-${st}">${st === "final" ? "精修" : st === "draft" ? "草稿" : st === "failed" ? "失败" : "生成中"}</span>
         <div class="pc-hover">
           <button class="icon-btn sm" data-ca="look" data-tip="预览" data-kbd="Space"><i class="pi pi-eye"></i></button>
-          ${cover || c.stage === "failed" || c.pending || c.virtual ? "" : `<button class="icon-btn sm" data-ca="cover" data-tip="设为正片" data-kbd="Enter"><i class="pi pi-check"></i></button>`}
-          ${c.stage === "draft" && !c.pending ? `<button class="icon-btn sm" data-ca="refine" data-tip="精修这一张" data-kbd="Ctrl+Enter"><i class="pi pi-sparkles"></i></button>` : ""}
+          ${cover || c.stage === "failed" || c.pending || c.virtual || g.job ? "" : `<button class="icon-btn sm" data-ca="cover" data-tip="${M.stack(s,g).includes(c)?"设为正片":"采纳历史版本…"}" data-kbd="Enter"><i class="pi pi-check"></i></button>`}
+          ${c.stage === "draft" && !c.pending && !c.imported && M.stack(s,g).includes(c) ? `<button class="icon-btn sm" data-ca="refine" data-tip="精修这一张" data-kbd="Ctrl+Enter"><i class="pi pi-sparkles"></i></button>` : ""}
           ${c.pending || c.virtual ? "" : `<button class="icon-btn sm" data-ca="load" data-tip="用这张的参数（载入编辑区）"><i class="pi pi-file-import"></i></button>`}
         </div></div>
-      <div class="pc-meta"><b>${c.virtual ? (c.pending ? "生成中" : "失败") : `版本 ${i + 1}`}</b><span class="t3">${DT.u.clock(c.at)}${c.virtual ? "" : ` · 种子 ${c.seed}`}</span></div></div>`);
+      <div class="pc-meta"><b>${c.virtual ? (c.pending ? "生成中" : "失败") : `版本 ${i + 1}${!M.stack(s,g).includes(c) ? " · 历史" : ""}`}</b><span class="t3">${DT.u.clock(c.at)}${c.virtual ? "" : ` · 种子 ${c.seed}`}</span></div></div>`);
   }
 
   function deleteReason(s,g,c) {
     if(c?.imported)return '导入版本引用原项目，不能删除源文件';
     if (!c || c.virtual || c.pending || g.job) return "请先处理队列任务";
     if (g.cover===c.id) return "请先采纳其他版本为正片";
-    if (M.children(s,c.id).length) return "后续版本仍在使用它";
+    const kids = M.children(s,c.id);
+    if (kids.length) {
+      const refs = kids.slice(0,3).map(k => {
+        const ks = M.seg(s,k.seg);
+        return ks ? `第 ${M.no(s,ks)} 段 V${M.takeNo(s,k)}` : k.id;
+      }).join("、");
+      return `被 ${refs}${kids.length>3?` 等 ${kids.length} 个版本`:""} 使用`;
+    }
     return "";
   }
   function editSegment(g) {
@@ -538,7 +543,7 @@
       { label: c.pending ? "在队列中取消" : "在队列中查看", icon: c.pending ? "pi-times" : "pi-list", run: () => (c.pending ? DT.sync.cancelSeg(g.id) : DT.views.queue($("#desk .queue"))) },
       ...(c.pending ? [] : [{ label: "按原配置重试", icon: "pi-refresh", run: () => DT.sync.retryJob(c.jobId) }]),
     ];
-    const idx = M.stack(s, g).indexOf(c);
+    const idx = M.takeNo(s,c)-1;
     const info = () => `第 ${M.no(s, g)} 段 ${g.title || "未命名段落"} · ${idx >= 0 ? `版本 ${idx + 1}` : "旧分支"} · ${c.stage === "final" ? "精修" : "草稿"} · 种子 ${c.seed}`
       + `${c.id.startsWith("clip_") ? `\n${c.id}` : ""}${c.prompt ? `\n\n${c.prompt}` : ""}`;
     const file=clipFile(s,g,c),ok=canAdopt(c),fav=isFavorite(s,g,cid),blocked=deleteReason(s,g,c);
@@ -547,26 +552,26 @@
       if(item==="-")return item;
       if(item.sub)return {...item,sub:item.sub.map(guard)};
       return {...item,run:()=>{
-        if((item.danger&&deleteReason(s,g,c))||S()!==s||M.seg(s,g.id)!==g||M.card(s,cid)!==c||M.stack(s,g).indexOf(c)!==idx||cover!==(g.cover===cid))
+        if((item.danger&&deleteReason(s,g,c))||S()!==s||M.seg(s,g.id)!==g||M.card(s,cid)!==c||M.takeNo(s,c)-1!==idx||cover!==(g.cover===cid))
           return DT.toast("版本已变化，请重新打开菜单");
         return item.run();
       }};
     };
     return [
       {label:"预览视频",icon:"pi-play",disabled:!ok||!c.video,reason:"暂无可播放视频",run:()=>cardAction("look",g,cid)},
-      {label:fav?"取消收藏":"收藏版本",icon:fav?"pi-star-fill":"pi-star",disabled:!ok||idx<0,reason:"仅支持当前路线的可用版本",run:()=>{
+      {label:fav?"取消收藏":"收藏版本",icon:fav?"pi-star-fill":"pi-star",disabled:!ok||idx<0,reason:"仅支持可用版本",run:()=>{
         const btn=Array.from(document.querySelectorAll("#insp [data-favorite-id]")).find(b=>b.dataset.favoriteId===cid);
         markVersion(btn,s,g,cid);
       }},
-      {label:cover?"已采纳为正片":"采纳为正片",icon:"pi-check",disabled:cover||!ok||idx<0||!!g.job,reason:cover?"当前正片":"请检查路线或任务状态",run:action("cover")},
-      {label:"快捷 A/B",icon:"pi-arrows-h",disabled:!ok||!c.video||idx<0||abSources(s,g).length<2,reason:"当前路线需要两个可播放版本",run:()=>{
+      {label:cover?"已采纳为正片":M.stack(s,g).includes(c)?"采纳为正片":"采纳历史版本…",icon:"pi-check",disabled:cover||!ok||idx<0||!!g.job,reason:cover?"当前正片":"请检查路线或任务状态",run:action("cover")},
+      {label:"快捷 A/B",icon:"pi-arrows-h",disabled:!ok||!c.video||idx<0||abSources(s,g).length<2,reason:"本段需要两个可播放版本",run:()=>{
         editSegment(g);ui.inspect=cid;ui.ab=null;ui.pmode="ab";renderInspector();
       }},
       {label:"下载此版本",icon:"pi-download",disabled:!file.url,reason:file.reason,run:()=>downloadLink(file.url,file.name)},
       "-",
       {label:"用这张的参数",icon:"pi-file-import",disabled:!!g.job,reason:"正在生成",run:action("load")},
       {label:"更多操作",icon:"pi-ellipsis-h",sub:[
-      {label:"精修",icon:"pi-sparkles",disabled:!!c.imported||!ok||c.stage!=="draft"||!!g.job,reason:c.imported?"导入草稿受保护，请另出新版本":"仅限可用草稿",run:action("refine")},
+      {label:"精修",icon:"pi-sparkles",disabled:!M.stack(s,g).includes(c)||!!c.imported||!ok||c.stage!=="draft"||!!g.job,reason:!M.stack(s,g).includes(c)?"请先采纳历史版本再精修":c.imported?"导入草稿受保护，请另出新版本":"仅限可用草稿",run:action("refine")},
       {label:"用同一种子再生成",icon:"pi-refresh",disabled:!!g.job,reason:"正在生成",run:action("reseed")},
       { label: "打开 Clip Bin 文件夹", icon: "pi-folder-open", disabled: !DT.live, run: () => DT.api.openClipProject(s.project).catch((e) => DT.toast(e.message)) },
       { label: "复制卡片信息", icon: "pi-copy", run: async () => {
@@ -584,6 +589,7 @@
     const s = S(), c = M.card(s, cid);
     if (!c) return;
     if (a === "look") return lookCard(g, c);
+    if (a === "refine" && !M.stack(s,g).includes(c)) return DT.toast("请先采纳历史版本再精修");
     if (a === "refine" && c.imported) return DT.toast("导入草稿受保护，请另出新版本");
     if (a === "refine") { DT.pop.close(); return DT.editor.generate("refine", g.id, cid); }
     if (a === "delete") return deleteCard(g, cid);
@@ -626,7 +632,7 @@
 
   function lookCard(g, c) {
     if (!c.video) { DT.toast(c.stage === "failed" ? "这张卡生成失败，没有画面" : "还在生成中"); return; }
-    const n = M.stack(S(), g).indexOf(c);
+    const n = M.takeNo(S(),c)-1;
     DT.player.quickLook({ title: `第 ${M.no(S(), g)} 段 · ${g.title || "未命名段落"}`, sub: `${n >= 0 ? `版本 ${n + 1}` : "旧分支"} · ${c.stage === "final" ? "精修" : "草稿"} · 种子 ${c.seed}`, src: c.video, poster: DT.u.img(c),
       context: { segTitle: g.title, stage: c.stage } });
   }
@@ -635,8 +641,12 @@
   async function pickCover(g, cid) {
     const s = S();
     if (g.cover === cid) return;
+    const candidate=M.allTakes(s,g).find(v=>v.id===cid);
+    if (M.seg(s,g.id)!==g || !canAdopt(candidate) || g.job) return DT.toast("版本不可用或段落正在生成");
+    if (!M.stack(s,g).includes(candidate)) { DT.pop.close(); return Promise.resolve(DT.views.adoptHistory(candidate)); }
     const after = M.downstream(s, g);
     const apply = (regen) => {
+      if(S()!==s || M.seg(s,g.id)!==g || g.job || !canAdopt(candidate) || !M.stack(s,g).includes(candidate)) return DT.toast("版本状态已变化，请重新选择");
       if (DT.live) {
         DT.pop.close();
         return DT.sync.line(cid, regen && after.length ? "regenerate" : "select").then((r) => {
@@ -672,7 +682,7 @@
     if (c.virtual) { DT.toast(c.pending ? "这张卡还在生成，先在队列里取消" : "这是一次失败的生成记录，在队列里清除"); return; }
     const reason=deleteReason(s,g,c);
     if(reason)return DT.toast(reason);
-    const i=M.stack(s,g).indexOf(c);
+    const i=M.takeNo(s,c)-1;
     const label=i<0?"历史版本 "+c.id:"V"+(i+1);
     const ok=await DT.confirm({title:"删除第 "+M.no(s,g)+" 段 · "+label+"？",body:"将同时删除此版本的视频和 latent，不能撤销。",ok:"删除版本",danger:true});
     if(!ok)return;
@@ -776,7 +786,7 @@
   function clipFile(s,g,c){
     const no=String(M.no(s,g)).padStart(3,"0"), title=no+"_"+cleanPart(M.segmentTitle(g));
     if(!c||c.virtual)return {name:title,reason:DT.sync.recoveryCard(c)?DT.sync.recoveryLabel(DT.sync.recoveryCard(c)):c?.pending?"生成中":"未选正片"};
-    const index=M.stack(s,g).indexOf(c);
+    const index=M.takeNo(s,c)-1;
     const version=index<0?"旧分支"+(M.offLine(s,g).indexOf(c)+1):"v"+(index+1);
     const stage=c.single?"单采":c.stage==="draft"?"草稿":"精修";
     const name=title+"_"+version+"_"+stage;
@@ -839,7 +849,7 @@
       files=M.segments(s).flatMap(g=>{
         const c=M.cover(s,g);
         if(scope==="all"){
-          const versions=[...M.stack(s,g),...M.offLine(s,g)].filter(v=>!v.virtual);
+          const versions=M.allTakes(s,g).filter(v=>!v.virtual);
           if(versions.length)return versions.map(v=>clipFile(s,g,v));
         }
         const f=clipFile(s,g,c);
@@ -963,7 +973,7 @@
     return (on?"取消收藏":"收藏")+" V"+(i+1)+"（本浏览器）";
   }
   function markVersion(btn,s=S(),g=cur(),id=btn.dataset.favoriteId) {
-    const list=M.stack(s,g),i=list.findIndex(v=>v.id===id);
+    const list=M.allTakes(s,g),i=list.findIndex(v=>v.id===id);
     if(i<0 || !canAdopt(list[i])) return;
     const on=!isFavorite(s,g,id);
     try {
@@ -972,16 +982,16 @@
     } catch { DT.toast("浏览器无法保存收藏"); return; }
     if(!btn) return DT.toast(on?"已收藏版本":"已取消收藏");
     btn.setAttribute("aria-pressed",String(on));
-    btn.title=favoriteLabel(i,on);
+    btn.title=favoriteLabel(M.takeNo(s,list[i])-1,on);
     btn.setAttribute("aria-label",btn.title);
     btn.firstElementChild.className=on?"pi pi-star-fill":"pi pi-star";
     btn.closest(".quick-versions").querySelector("[data-fav-total]").textContent=list.filter(v=>isFavorite(s,g,v.id)).length;
   }
 
   function abSources(s,g) {
-    return M.stack(s,g).flatMap((v,i)=>{
+    return M.allTakes(s,g).flatMap((v,i)=>{
       if(!canAdopt(v)||!v.video) return [];
-      const short="V"+(i+1);
+      const short="V"+M.takeNo(s,v);
       return [{id:v.id,label:short+" · "+(v.stage==="final"?"精修":"草稿")+(v.id===g.cover?" · 正片":""),short,src:v.video,poster:DT.u.img(v)}];
     });
   }
@@ -1015,36 +1025,37 @@
   }
 
   function versionStrip(s,g,c) {
-    const list = M.stack(s,g);
+    const list = M.allTakes(s,g);
     if (!list.length && !c) return "";
     const main = list.findIndex(v=>v.id===g.cover);
     const current = list.findIndex(v=>v.id===c?.id);
-    const available=current>=0 && canAdopt(c) && main!==current;
+    const available=current>=0 && !g.job && canAdopt(c) && main!==current;
+    const historic=available && !M.stack(s,g).includes(c);
     const affected=available?M.downstream(s,g).length:0;
     const auto=affected && DT.data.prefs.autoRegen;
-    const viewing = !c && g.job==="running" ? "实时预览" : current>=0 ? "查看 V"+(current+1) : c ? "查看旧分支" : "待选择";
+    const viewing = !c && g.job==="running" ? "实时预览" : current>=0 ? "查看 V"+M.takeNo(s,c) : c ? "查看旧分支" : "待选择";
     return `<section class="quick-versions" data-segment="${esc(g.id)}">
-      <header><strong>当前路线 · ${list.length} 版</strong>
+      <header><strong>本段全部 · ${list.length} 版</strong>
       ${g.job==="running" && c ? '<button class="btn sm" data-act="return-live"><i class="pi pi-video"></i> 返回实时预览</button>' :
-      `<button class="btn sm" data-act="back-cover" ${main<0||main===current?"disabled":""}>${main<0?"暂无正片":(main===current?"✓ 正片":"回到正片")+" V"+(main+1)}</button>`}</header>
+      `<button class="btn sm" data-act="back-cover" ${main<0||main===current?"disabled":""}>${main<0?"暂无正片":(main===current?"✓ 正片":"回到正片")+" V"+M.takeNo(s,list[main])}</button>`}</header>
       <div class="version-track" role="group" aria-label="切换查看版本">${list.map((v,i)=>{
         const failed=v.stage==="failed" && v.jobId;
         const stage=DT.sync.recoveryCard(v)?DT.sync.recoveryLabel(DT.sync.recoveryCard(v)):failed?"查看错误":v.pending?"生成中":v.virtual||v.missing||v.stage==="failed"?"不可用":v.stage==="final"?"精修":"草稿";
-        const label="V"+(i+1)+" "+stage+(i===main?" 正片":"");
+        const label="V"+M.takeNo(s,v)+" "+stage+(i===main?" 正片":"");
         const on=isFavorite(s,g,v.id);
         return `<div class="version-cell"><button data-base-label="${label}" data-version-index="${i}" data-version-id="${esc(v.id)}" aria-label="${label}" aria-pressed="${i===current}" ${failed?`data-job-error="${esc(v.jobId)}"`:v.virtual||v.pending?"disabled":""}>
           <span class="version-thumb"><em class="ab-mark"></em>${v.img?`<img src="${esc(DT.u.img(v))}" alt="">`:'<i class="pi pi-video"></i>'}
-          ${i===main?'<b>正片</b>':""}</span><span>V${i+1} · ${stage}</span></button>
-          <button class="version-star" data-favorite-id="${esc(v.id)}" aria-pressed="${on}" title="${favoriteLabel(i,on)}" aria-label="${favoriteLabel(i,on)}" ${canAdopt(v)?"":"disabled"}><i class="pi ${on?"pi-star-fill":"pi-star"}"></i></button></div>`;
+          ${i===main?'<b>正片</b>':""}</span><span>V${M.takeNo(s,v)} · ${stage}${!v.virtual && !M.stack(s,g).includes(v) ? " · 旧" : ""}</span></button>
+          <button class="version-star" data-favorite-id="${esc(v.id)}" aria-pressed="${on}" title="${favoriteLabel(M.takeNo(s,v)-1,on)}" aria-label="${favoriteLabel(M.takeNo(s,v)-1,on)}" ${canAdopt(v)?"":"disabled"}><i class="pi ${on?"pi-star-fill":"pi-star"}"></i></button></div>`;
       }).join("")}</div>
       <footer><strong aria-live="polite">${viewing}</strong><span title="仅保存在本浏览器">收藏 <b data-fav-total>${list.filter(v=>isFavorite(s,g,v.id)).length}</b></span>
         <button class="btn sm ${available?"is-primary":""}" data-adopt-id="${esc(c?.id||"")}" ${available?"":"disabled"}>
-          ${available?(auto?"采纳 V"+(current+1)+" 并重生成 "+affected+" 段":affected?"采纳 V"+(current+1)+"…":"采纳 V"+(current+1)):current>=0&&main===current?"✓ 已采纳":current<0?"请选择版本":"暂不可采纳"}</button></footer>
+          ${historic?"采纳历史版本…":available?(auto?"采纳 V"+M.takeNo(s,c)+" 并重生成 "+affected+" 段":affected?"采纳 V"+M.takeNo(s,c)+"…":"采纳 V"+M.takeNo(s,c)):current>=0&&main===current?"✓ 已采纳":current<0?"请选择版本":"暂不可采纳"}</button></footer>
     </section>`;
   }
 
   function inspectVersion(id) {
-    const g=cur(), list=M.stack(S(),g);
+    const g=cur(), list=M.allTakes(S(),g);
     const v=list.find(item=>item.id===id);
     if (!v || v.virtual || v.pending) return;
     const active=$('#insp [data-version-id][aria-pressed="true"]');
@@ -1096,7 +1107,8 @@
     if (ui.previewDuringRun && !pinned) ui.inspect = ui.previewDuringRun = null;
     const st0 = M.status(s, g);
     const showLive = st0 === "running" && !ui.inspect;
-    const c = showLive ? null : M.card(s, ui.inspect) || M.cover(s, g);
+    const inspected=(curS=s,curG=g)=>{ const curC=M.card(curS,ui.inspect); return (curC && curC.seg===curG.id ? curC : null) || M.cover(curS,curG) || M.allTakes(curS,curG).filter(canAdopt).at(-1) || M.allTakes(curS,curG).find(v=>!v.virtual) || null; };
+    const c = showLive ? null : inspected();
     const player = el.querySelector("#inspPlayer");
     const keep = passive && pinned && player?.dataset.source === pinned.video &&
       el.dataset.card === pinned.id && player.querySelector(".player video") &&
@@ -1134,14 +1146,15 @@
         el.innerHTML = `${head}<div class="insp-body" id="inspBody">${versionStrip(s,g,c)}<div class="insp-player"><div class="skel" style="aspect-ratio:${c.size1 ? `${c.size1[1]}/${c.size1[0]}` : "9/16"}"></div></div><div class="skel skel-line"></div><div class="skel skel-block"></div></div>${rail}`;
         el.dataset.card = "";
         const want = c.id;
-        DT.sync.ensureRecord(c).then(() => { if ($("#insp") && cur()?.id===g.id && (M.card(S(), ui.inspect) || M.cover(S(), cur()))?.id === want) renderInspector(); });
+        DT.sync.ensureRecord(c).then(() => { if ($("#insp") && cur()?.id===g.id && inspected(S(), cur())?.id === want) renderInspector(); });
         return;
       }
     }
-    const idx = M.stack(s, g).indexOf(c), cover = c.id === g.cover;
+    const idx = M.takeNo(s,c)-1, cover = c.id === g.cover;
     const history = c.history || {}, source = history.source || c.parent;
     const pc = source && M.card(s, source), ps = pc && M.seg(s, pc.seg);
-    const parentIndex = ps ? M.stack(s, ps).indexOf(pc) : -1;
+    const parentIndex = ps ? M.takeNo(s,pc)-1 : -1;
+    const upstream=M.parentSeg(s,g), upstreamCover=upstream && M.cover(s,upstream);
     // Followers, de-duplicated per segment: “第 3 段（4 张卡）”.
     const kidMap = new Map();
     M.children(s, c.id).forEach((k) => { const ks = M.seg(s, k.seg); if (ks) kidMap.set(ks, (kidMap.get(ks) || 0) + 1); });
@@ -1231,19 +1244,21 @@
     const markup = `${head}<div class="insp-body" id="inspBody">
       ${versionStrip(s,g,c)}
 
-      <div class="clip-actions">${c.video ? `<div class="seg insp-mode" role="group" aria-label="预览方式"><button data-pmode="play" aria-pressed="${ui.pmode !== "compare" && !ab}"><i class="pi pi-play"></i>播放</button><button data-pmode="ab" aria-pressed="${ab}" ${readyAB?"":'disabled title="当前路线需要两个可播放版本"'}>快捷 A/B</button><button data-pmode="compare" aria-pressed="${ui.pmode === "compare"}"><i class="pi pi-arrows-h"></i>多来源</button></div>` : ""}
+      <div class="clip-actions">${c.video ? `<div class="seg insp-mode" role="group" aria-label="预览方式"><button data-pmode="play" aria-pressed="${ui.pmode !== "compare" && !ab}"><i class="pi pi-play"></i>播放</button><button data-pmode="ab" aria-pressed="${ab}" ${readyAB?"":'disabled title="本段需要两个可播放版本"'}>快捷 A/B</button><button data-pmode="compare" aria-pressed="${ui.pmode === "compare"}"><i class="pi pi-arrows-h"></i>多来源</button></div>` : ""}
       <button class="btn sm" data-act="clip-download" ${clipFile(s,g,c).url?"":'disabled title="当前版本没有可下载视频"'}><i class="pi pi-download"></i> 下载${ab?" V"+(idx+1):"当前版本"}</button></div>
       <div class="insp-player" id="inspPlayer"></div>
       ${c.draftSkipped ? `<div class="notice"><i class="pi pi-info-circle"></i><div><b>本次跳过了草稿解码</b><p>这张精修卡没有一采草稿视频；对比时只能选择其他版本或参考视频。</p></div></div>` : ""}
       ${c.missing ? `<div class="notice is-warn"><i class="pi pi-exclamation-triangle"></i><div><b>Clip Bin 里找不到这张卡</b><p>文件可能在 ComfyUI 里被删除了，导演台只保留了它的记录。</p></div></div>` : ""}
       ${c._recError ? `<div class="notice"><i class="pi pi-info-circle"></i><div><b>没读到这张卡的生成记录</b><p>${esc(c._recError)}</p><button class="btn sm" data-act="retry-record"><i class="pi pi-refresh"></i>重试</button></div></div>` : ""}
       <div class="insp-id"><h3>${idx >= 0 ? `版本 ${idx + 1}` : "旧分支"}</h3>
-        <span class="tag${cover ? " is-cover" : ""}">${cover ? `<i class="pi pi-check"></i>正片` : "备选"}</span>
+        <span class="tag${cover ? " is-cover" : ""}">${cover ? `<i class="pi pi-check"></i>正片` : !M.stack(s,g).includes(c) ? "历史版本" : "备选"}</span>
         <span class="tag is-${c.stage === "final" ? "final" : "draft"}">${c.stage === "final" ? "精修" : "草稿"}</span></div>
       <div class="ir-src">
         ${refineSizeHint(s,g,c,pc)}
         ${c.baseModel?`<div class="ir-kv"><span>${c.stage==="draft"?"精修沿用":"基础模型"}</span><span class="bm-name" data-tip="${esc(c.baseModel)}">${esc(DT.editor.modelLabel(c.baseModel))}</span></div>`:""}
-        <div class="ir-kv"><span>接在</span>${ps ? `<button class="link" data-goseg="${esc(ps.id)}" data-source-card="${esc(pc.id)}">第 ${M.no(s, ps)} 段 · ${parentIndex >= 0 ? "版本 " + (parentIndex + 1) : "旧分支"} · ${esc(ps.title)}<i class="pi pi-angle-right"></i></button>` : `<span class="t2">${source ? "来源已失联 · " + esc(source) : "全新段落"}</span>`}</div>
+        <div class="ir-kv"><span>实际上游</span>${ps ? `<button class="link" data-goseg="${esc(ps.id)}" data-source-card="${esc(pc.id)}">第 ${M.no(s, ps)} 段 · ${parentIndex >= 0 ? "版本 " + (parentIndex + 1) : "旧分支"} · ${esc(ps.title)}<i class="pi pi-angle-right"></i></button>` : `<span class="t2">${source ? "来源已失联 · " + esc(source) : "全新段落"}</span>`}</div>
+        <div class="ir-kv"><span>当前上游</span><span class="t2">${upstream ? `第 ${M.no(s,upstream)} 段 · ${upstreamCover ? `版本 ${M.takeNo(s,upstreamCover)}` : "尚无正片"}` : "全新段落"}${!M.stack(s,g).includes(c)?" · 历史版本":""}</span>
+        <button class="btn sm" data-act="new-version" ${g.job?"disabled":""}>生成新版本</button></div>
         <div class="ir-kv"><span>后续</span>${kidMap.size ? [...kidMap].map(([k, n]) => `<button class="link" data-goseg="${k.id}">第 ${M.no(s, k)} 段${n > 1 ? `（${n} 张卡）` : ""}<i class="pi pi-angle-right"></i></button>`).join("") : `<span class="t3">没有</span>`}</div></div>
       <section class="insp-sec"><div class="insp-sec-h"><h4>提示词</h4>${diffP ? `<span class="diff-tag">和当前编辑不同</span>` : ""}<span class="sep"></span>
           ${diffP ? `<button class="btn is-ghost sm" data-act="compare">对比</button>` : ""}${known ? `<button class="icon-btn sm" data-act="copy-prompt" data-tip="复制"><i class="pi pi-copy"></i></button>` : ""}</div>
@@ -1265,8 +1280,8 @@
         ${inputs || skipped.length ? `<details data-fold data-open="false"><summary>本次输入</summary><div class="fold-body ir-kvs" hidden>${inputs}${skipped.length ? kv("未出场", skipped.map(r => r.name || r.filename || r.segment_id).join("、")) : ""}</div></details>` : ""}
         </div></div></details>
       <div class="insp-acts">
-        ${DT.sync.recoveryCard(c) ? DT.sync.recoveryLabel(DT.sync.recoveryCard(c)) : c.pending ? `<span class="t3"><i class="pi pi-spinner pi-spin"></i> 正在精修</span>` : cover ? (c.stage === "draft" ? `<button class="btn is-primary" data-cact="refine"><i class="pi pi-sparkles"></i>精修</button>` : "") : idx<0 ? `<button class="btn is-primary" data-cact="cover"><i class="pi pi-check"></i>设为正片</button>` : ""}
-        ${!cover && c.stage === "draft" && !c.pending ? `<button class="btn" data-cact="refine">精修</button>` : ""}
+        ${DT.sync.recoveryCard(c) ? DT.sync.recoveryLabel(DT.sync.recoveryCard(c)) : c.pending ? `<span class="t3"><i class="pi pi-spinner pi-spin"></i> 正在精修</span>` : cover ? (c.stage === "draft" ? `<button class="btn is-primary" data-cact="refine"><i class="pi pi-sparkles"></i>精修</button>` : "") : !M.stack(s,g).includes(c) && canAdopt(c) ? `<button class="btn is-primary" data-cact="cover" ${g.job?"disabled":""}><i class="pi pi-check"></i>采纳历史版本…</button>` : ""}
+        ${!cover && c.stage === "draft" && !c.pending && !c.imported && M.stack(s,g).includes(c) ? `<button class="btn" data-cact="refine">精修</button>` : ""}
         <button class="btn" data-cact="load" data-tip="把这张卡的提示词、出场、LoRA 和画面参数填回编辑区">用这张的参数</button>
         <button class="icon-btn" data-cact="more" data-tip="更多"><i class="pi pi-ellipsis-h"></i></button></div>
     </div>${rail}`;
@@ -1325,8 +1340,8 @@
 
   // Compare sources (§5.8): this card's draft / refined, the segment's other versions, its reference videos.
   function compareSources(s, g, c) {
-    const out = [], stack = M.stack(s, g), lib = DT.data.library;
-    const vn = (x) => { const i = stack.indexOf(x); return i >= 0 ? `版本 ${i + 1}` : "旧分支"; };
+    const out = [], lib = DT.data.library;
+    const vn = x => `版本 ${M.takeNo(s,x)}`;
     const add = (x) => {
       if (!x.video) return;
       if (x.stage === "final") {
@@ -1526,8 +1541,6 @@
       { label: "范围：全部段", checked: scope === "all", run: () => set("batchScope", "all") },
       { label: "范围：当前这一幕", checked: scope === "act", run: () => set("batchScope", "act") },
       { label: "范围：当前这一场", checked: scope === "scene", run: () => set("batchScope", "scene") },
-      "-",
-      { label: "已有正片的段也重新生成", checked: !!p.batchRedo, run: () => set("batchRedo", !p.batchRedo) },
     ], anchor);
   }
   // Plan the batch: which segments run, which are skipped and why (pure; used by the confirm dialog).
@@ -1535,12 +1548,16 @@
     const g0 = cur(), w = M.where(s, g0.id);
     const pool = scope === "act" ? w.act.scenes.flatMap((x) => x.segments) : scope === "scene" ? w.scene.segments : M.segments(s);
     const run = [], skip = [];
+    const busy = g => ["running","queued"].includes(M.status(s,g));
+    const available = new Set(M.segments(s).filter(g=>M.cover(s,g)||busy(g)).map(g=>g.id));
     for (const g of pool) {
-      const st = M.status(s, g), c = M.cover(s, g);
-      if (!g.prompt.trim()) skip.push([g, "没写提示词"]);
-      else if (st === "running" || st === "queued") skip.push([g, DT.sync.recovery(s,g) ? DT.sync.recoveryLabel(DT.sync.recovery(s,g)) : "正在生成"]);
-      else if (c && !redo && (kind === "draft" || c.stage === "final")) skip.push([g, c.stage === "final" ? "已有精修正片" : "已有正片"]);
-      else run.push({ g, action: kind === "full" && c && c.stage === "draft" && !redo ? "refine" : kind });
+      const c=M.cover(s,g);
+      const action=kind==="full" && c?.stage==="draft" && !redo ? "refine" : kind;
+      if (busy(g)) skip.push([g,"已在队列"]);
+      else if (c && !redo && action!=="refine") skip.push([g,"已有正片"]);
+      else if (!g.prompt.trim() && action!=="refine") skip.push([g,"没写提示词"]);
+      else if (action!=="refine" && g.after && !available.has(g.after)) skip.push([g,"接续来源尚无正片或前置任务"]);
+      else { run.push({g,action}); available.add(g.id); }
     }
     return { run, skip };
   }
@@ -1550,65 +1567,93 @@
     if (a !== null) out.push(a === b ? `${a}` : `${a}–${b}`);
     return out.join("、");
   };
-  function batchTime(plan, timings) {
-    const t = M.batchEstimate(plan, timings);
-    const mins = Math.floor(t.seconds / 60), secs = t.seconds % 60;
-    const duration = [mins ? `${mins} 分` : "", secs ? `${secs} 秒` : ""].filter(Boolean).join(" ");
-    const basis = !t.samples ? "无历史记录，按默认值粗估" :
-      `按本剧集 ${t.samples} 条历史耗时取中位数${t.rough ? `；${t.rough} 段无同类数据，按默认值粗估` : ""}`;
-    return `<p class="t2">预计生成约 <b>${duration}</b></p><p class="t3">${basis}。不含已有队列的等待时间。</p>`;
-  }
-  async function batchGenerate({ rerun = false } = {}) {
-    const s = S(), prefs = DT.data.prefs, p = rerun ? { ...prefs, batchRedo: true } : prefs;
-    const kind = rerun || p.batchKind === "full" ? "full" : "draft";
-    const name = rerun ? "用当前提示词重跑精修" : kind === "full" ? "全部直接出精修" : "全部出草稿";
-    if (DT.live) return batchLive(s, kind, name, p);
-    const plan = batchPlan(s, kind, p.batchScope || "all", !!p.batchRedo);
-    if (!plan.run.length) { DT.toast(`没有需要生成的段落（${plan.skip.length} 段被跳过）`); return; }
-    const why = {}; plan.skip.forEach(([g, r]) => (why[r] ||= []).push(M.no(s, g)));
-    const skipRows = Object.entries(why).map(([r, ns]) => `<li><span>第 ${ranges(ns)} 段</span><em>${esc(r)}</em></li>`).join("");
-    const ok = await DT.confirm({
-      title: `${name}：排队 ${plan.run.length} 段？`,
-      body: rerun ? `用当前提示词重新生成第 ${ranges(plan.run.map((x) => M.no(s, x.g)))} 段。已有正片保留，新结果作为备选。`
-        : `按顺序排队第 ${ranges(plan.run.map((x) => M.no(s, x.g)))} 段，接续段等上一段完成后开始。`,
-      extra: batchTime(plan.run) + (skipRows ? `<div class="dlg-label">跳过 ${plan.skip.length} 段</div><ul class="dlg-reasons">${skipRows}</ul>` : ""),
-      ok: `排队 ${plan.run.length} 段`, risky: true, icon: kind === "full" ? "pi-bolt" : "pi-image", tone: "info",
-    });
-    if (!ok) return;
-    plan.run.forEach((x) => DT.editor.generate(x.action, x.g.id, x.action === "refine" ? x.g.cover : null, { silent: true }));
-    renderQueue();
-    DT.toast(`已排队 ${plan.run.length} 段`, { action: { label: "查看队列", run: () => DT.views.queue($("#desk .queue")) } });
-  }
-  // The server plans the batch (it knows which sources really have covers); the dialog shows its plan.
-  async function batchLive(s, kind, name, p) {
-    const g0 = cur(), w = M.where(s, g0.id), scope = p.batchScope || "all";
-    const pool = scope === "act" ? w.act.scenes.flatMap((x) => x.segments) : scope === "scene" ? w.scene.segments : null;
-    const req = { batch: true, action: kind, redo: !!p.batchRedo, ...(pool ? { shots: pool.map((g) => g.id) } : {}) };
-    const pre = await DT.sync.enqueue({ ...req, preview: true });
-    if (!pre) return;
-    const no = (id) => M.no(s, M.seg(s, id));
-    if (!pre.plan.length) {
-      const hasCoverSkips = pre.skipped.some((x) => x.reason === "已有正片");
-      DT.toast(hasCoverSkips ? "本范围已有正片，没有需要补跑的段落" : `没有需要生成的段落（${pre.skipped.length} 段被跳过）`,
-        kind === "full" && !p.batchRedo && hasCoverSkips ? { action: { label: "重跑精修", run: () => batchGenerate({ rerun: true }) } } : {});
-      return;
+  function demoBatch(s, kind, scope, redo) {
+    const {run,skip} = batchPlan(s,kind,scope,redo);
+    const ids = new Set(run.map(x=>x.g.id));
+    const conflicts = [];
+    for (const {g,action} of run) {
+      if (!g.after || action==="refine") continue;
+      const parent = M.seg(s,g.after);
+      if (!parent) continue;
+      const old = M.cover(s,parent), existing = !ids.has(parent.id);
+      const a = M.size(M.settings(s,parent)), b = M.size(M.settings(s,g));
+      for (const second of action==="full" ? [false,true] : [false]) {
+        const before = existing ? (second ? old?.size2 : old?.size1) : second ? [a.w2,a.h2] : [a.w,a.h];
+        const after = second ? [b.w2,b.h2] : [b.w,b.h];
+        if (before && before.join()!==after.join()) {
+          conflicts.push({parent:parent.id,shot:g.id,before,after,existing,stage:second?"精修":"草稿",
+            external:existing && !skip.some(([x])=>x===parent)});
+          break;
+        }
+      }
     }
-    const why = {}; pre.skipped.forEach((x) => (why[x.reason] ||= []).push(no(x.shot)));
-    const skipRows = Object.entries(why).map(([r, ns]) => `<li><span>第 ${ranges(ns)} 段</span><em>${esc(r)}</em></li>`).join("");
-    const refine = pre.plan.filter((x) => x.action === "refine").length;
-    const skipDraft = pre.plan.filter((x) => x.skip_draft_decode).map((x) => no(x.shot));
-    const ok = await DT.confirm({
-      title: `${name}：排队 ${pre.plan.length} 段？`,
-      body: p.batchRedo ? `用当前提示词重新生成第 ${ranges(pre.plan.map((x) => no(x.shot)))} 段。已有正片保留，新结果作为备选。`
-        : `按顺序排队第 ${ranges(pre.plan.map((x) => no(x.shot)))} 段${refine ? `（其中 ${refine} 段把草稿正片精修）` : ""}，接续段等上一段完成后开始。`,
-      extra: batchTime(pre.plan, s.timings) + (skipDraft.length ? `<p class="t2">第 ${ranges(skipDraft)} 段会跳过一采草稿解码，完成后没有草稿视频。</p>` : "") + (skipRows ? `<div class="dlg-label">跳过 ${pre.skipped.length} 段</div><ul class="dlg-reasons">${skipRows}</ul>` : ""),
-      ok: `排队 ${pre.plan.length} 段`, risky: true, icon: kind === "full" ? "pi-bolt" : "pi-image", tone: "info",
-    });
-    if (!ok) return;
-    const r = await DT.sync.enqueue(req);
-    if (!r) return;
-    refresh();
-    DT.toast(`已排队 ${r.jobs.length} 段`, { action: { label: "查看队列", run: () => DT.views.queue($("#desk .queue")) } });
+    return {plan:run.map(({g,action})=>({shot:g.id,action})), skipped:skip.map(([g,reason])=>({shot:g.id,reason})), conflicts};
+  }
+
+  async function batchGenerate() {
+    const s=S(), p=DT.data.prefs, scope=p.batchScope || "all", w=M.where(s,cur().id);
+    const kind=p.batchKind==="full"?"full":"draft", name=kind==="full"?"全部直接出精修":"全部出草稿";
+    const pool=scope==="act"?w.act.scenes.flatMap(x=>x.segments):scope==="scene"?w.scene.segments:null;
+    const base={batch:true,action:kind,...(pool?{shots:pool.map(g=>g.id)}:{})};
+    const no=id=>M.no(s,M.seg(s,id));
+    let selected=null, seq=0;
+    DT.recentKeys?.setConfirming(true);
+    const ok=await new Promise(resolve=>DT.dialog.open({
+      title:name, width:460, icon:kind==="full"?"pi-bolt":"pi-image", tone:"info",
+      body:'<div class="motion-switch" role="group" aria-label="生成方式"><button aria-pressed="true">仅补充缺失</button><button aria-pressed="false">全部重新生成</button></div><div data-batch-plan aria-live="polite" style="margin-top:var(--s3);overflow-wrap:anywhere"></div>',
+      buttons:[{label:"核对中…",kind:"primary",value:true,risky:true,disabled:true},{label:"取消",value:false,default:true}],
+      onClose(v){
+        seq++;
+        DT.recentKeys?.setConfirming(false);
+        if(v===true && selected) DT.recentKeys?.confirmRecent(); else DT.recentKeys?.cancelRecent();
+        resolve(v===true && selected);
+      },
+      init(root){
+        const switches=root.querySelectorAll(".motion-switch button"), output=root.querySelector("[data-batch-plan]");
+        const submit=root.querySelector("[data-risky]"), title=root.querySelector("h2");
+        async function show(redo){
+          const turn=++seq, req={...base,redo};
+          selected=null; submit.disabled=true; submit.textContent="核对中…";
+          title.textContent=name; output.textContent="正在核对段落…";
+          switches.forEach((b,i)=>b.setAttribute("aria-pressed",String(!!i===redo)));
+          let pre;
+          try { pre=DT.live ? await DT.sync.enqueue({...req,preview:true}) : demoBatch(s,kind,scope,redo); }
+          catch { pre=null; }
+          if(turn!==seq || S()!==s) return;
+          if(!pre){
+            output.textContent="未能核对段落，请稍后重试。"; submit.textContent="无法排队"; return;
+          }
+          const {plan,skipped,conflicts=[]}=pre, n=plan.length;
+          const why={}; skipped.forEach(x=>(why[x.reason] ||= []).push(no(x.shot)));
+          const rows=Object.entries(why).map(([r,ns])=>`<li><span style="white-space:normal">第 ${ranges(ns)} 段</span><em>${esc(r)}</em></li>`).join("");
+          const refine=plan.filter(x=>x.action==="refine").length;
+          const skipDraft=plan.filter(x=>x.skip_draft_decode).map(x=>no(x.shot));
+          const c=conflicts[0];
+          const hint=c && (c.external?"请扩大生成范围，包含上游段落。":!redo && c.existing && skipped.some(x=>x.shot===c.parent && x.reason.includes("正片"))?"建议切换到「全部重新生成」，让接续段使用本批新版本。":"请先对齐两段的生成尺寸。");
+          title.textContent=name+" · "+(scope==="act"?"当前幕":scope==="scene"?"当前场":"全剧");
+          output.innerHTML=(n?`<p class="dlg-text">第 ${ranges(plan.map(x=>no(x.shot)))} 段，共 ${n} 段。${refine?`其中 ${refine} 段沿用草稿补精修。`:""}${redo?"生成成功后逐段设为正片。原版本保留，依赖旧正片的后续版本转入历史路线。":"接续段等待上游完成。"}</p>`:'<p class="dlg-text">当前没有可排队的段落。</p>')+
+            (c?`<div class="notice" role="alert"><i class="pi pi-exclamation-triangle"></i><div>第 ${no(c.parent)} 段${c.existing?"正片":""}与第 ${no(c.shot)} 段的${esc(c.stage)}尺寸不一致（${esc(c.before.join("×"))} → ${esc(c.after.join("×"))}）。${hint}</div></div>`:"")+
+            (skipDraft.length?`<p class="t2">第 ${ranges(skipDraft)} 段跳过草稿解码，完成后没有草稿视频。</p>`:"")+
+            (rows?`<div class="dlg-label">跳过 ${skipped.length} 段</div><ul class="dlg-reasons">${rows}</ul>`:"");
+          submit.textContent=c?"尺寸不一致":n?`排队 ${n} 段`:"没有可排队段落";
+          submit.disabled=!n || !!c;
+          if(!submit.disabled) selected={req,plan};
+        }
+        switches.forEach((b,i)=>b.onclick=()=>show(!!i));
+        show(false);
+      }
+    }));
+    if(!ok || S()!==s) return;
+    let count=ok.plan.length;
+    if(DT.live){
+      const r=await DT.sync.enqueue(ok.req);
+      if(!r) return;
+      refresh(); count=r.jobs.length;
+    }else{
+      ok.plan.forEach(x=>DT.editor.generate(x.action,x.shot,x.action==="refine"?M.seg(s,x.shot).cover:null,{silent:true}));
+      renderQueue();
+    }
+    DT.toast(`已排队 ${count} 段`,{action:{label:"查看队列",run:()=>DT.views.queue($("#desk .queue"))}});
   }
 
   function headMenu(kind, id) {
@@ -1964,7 +2009,7 @@
         if(action.disabled || action.closest(".quick-versions")?.dataset.segment!==g?.id) return;
         if(action.hasAttribute("data-favorite-id")) return markVersion(action);
         const id=action.dataset.adoptId;
-        if(id!==ui.inspect || id===g.cover || !canAdopt(M.stack(s,g).find(v=>v.id===id))) return;
+        if(id!==$("#insp")?.dataset.card || id===g.cover || g.job || !canAdopt(M.allTakes(s,g).find(v=>v.id===id))) return;
         action.disabled=true;
         return pickCover(g,id).finally(()=>{if(action.isConnected) action.disabled=false;});
       }
@@ -1988,6 +2033,7 @@
         $("#insp [data-pmode][aria-pressed=true]")?.focus({preventScroll:true});
         return;
       }
+      if (act === "new-version") return newVersion(cur().id);
       if (act === "draft-here") return DT.editor.generate("draft", cur().id);
       if (act === "board") return setView("board");
       if (act === "copy-prompt") { navigator.clipboard?.writeText(M.card(S(), $("#insp").dataset.card).prompt); return DT.toast("已复制提示词"); }

@@ -282,7 +282,7 @@
       return `<span class="ed-foot-note"><span class="dot is-${st}">${esc(text)}</span></span><button class="btn lg" data-ed="cancel">取消</button>`;
     }
     const ok = !!g.prompt.trim();
-    return `<span class="t3 ed-foot-note">${footNote(s, g)}${DT.desk.ui.fresh === g.id ? ` · <b class="t2">将成为第 ${M.stack(s, g).length + 1} 个版本</b>` : ""}</span>
+    return `<span class="t3 ed-foot-note">${footNote(s, g)}${DT.desk.ui.fresh === g.id ? ` · <b class="t2">将生成新版本</b>` : ""}</span>
       <button class="btn lg" data-ed="draft" ${ok ? "" : 'disabled data-tip="先写提示词"'} data-kbd="Ctrl+Enter"${ok ? ' data-tip="只跑一采，快速看效果"' : ""}><i class="pi pi-image"></i>出草稿</button>
       <button class="btn lg is-primary" data-ed="full" ${ok ? "" : 'disabled data-tip="先写提示词"'} data-kbd="Ctrl+Shift+Enter"${ok ? ' data-tip="一采和二采一次跑完"' : ""}><i class="pi pi-bolt"></i>直接出精修</button>`;
   }
@@ -316,8 +316,6 @@
         <button class="btn sm" data-ed="retry">按原配置重试</button><button class="icon-btn sm" data-ed="dismiss" data-tip="关闭"><i class="pi pi-times"></i></button></div>`;
     }
     if (st === "blocked") return `<div class="notice"><i class="pi pi-ban"></i><div><b>前一段生成失败</b><p>第 ${M.no(s, M.parentSeg(s, g))} 段成功之后，这一段才能接着生成。</p></div></div>`;
-    if (st === "rederive") return `<div class="notice is-warn"><i class="pi pi-sitemap"></i><div><b>需要重新衍生</b><p>上一段换了正片，这一段原来的 ${M.offLine(s, g).length} 张卡保留在旧分支上。</p></div>
-      <button class="btn sm" data-ed="draft">重新出草稿</button><button class="btn sm is-ghost" data-ed="board">在总览查看</button></div>`;
     if (st === "running") {
       if (!DT.live) return `<div class="notice is-run"><i class="pi pi-spinner pi-spin"></i><div><b>正在直接出精修</b><p>精修阶段 42% · 约 1 分钟</p><div class="bar"><i style="width:42%"></i></div></div></div>`;
       const info = DT.sync.liveInfo(g.id), j = DT.sync.jobOf(s, g.id, ["running"]);

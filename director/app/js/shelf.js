@@ -564,7 +564,7 @@
         if (e.ctrlKey || e.shiftKey) return select(card.dataset.id, e);
         // Plain click selects and shows the info popover (§5.13); double click opens. The first click
         // re-renders the shelf, so the second one is detected here instead of via “dblclick”.
-        if (e.detail >= 2) { DT.pop.close(); return DT.app.openSeries(card.dataset.id); }
+        if (e.detail >= 2 || window.innerWidth <= 900) { DT.pop.close(); return DT.app.openSeries(card.dataset.id); }
         select(card.dataset.id, e);
         return infoPop(card.dataset.id);
       }

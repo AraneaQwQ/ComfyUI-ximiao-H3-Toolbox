@@ -385,7 +385,7 @@ window.DT = window.DT || {};
     const created = card.created_at || (clip?.created_at ? Date.parse(clip.created_at.replace(" ", "T")) / 1000 : 0);
     const layers = (x) => x || { global: [], segment: [] };
     const c = {
-      id: cid, imported: !!card.imported, seg: card.shot, parent: card.parent || null, stage, single: clip?.clip_stage === "single", at: created * 1000,
+      id: cid, takeNo: Number.isSafeInteger(card.take_no) && card.take_no > 0 ? card.take_no : null, imported: !!card.imported, seg: card.shot, parent: card.parent || null, stage, single: clip?.clip_stage === "single", at: created * 1000,
       img: clip?.thumbnail_url || null, video: clip?.video_url || null, draftVideo: stage === "final" ? variantUrl("一采") : null,
       draftSkipped: card.draft_video_skipped === true,
       times: card.took || {}, submitted: card.submitted_seeds || {},
@@ -585,7 +585,7 @@ window.DT = window.DT || {};
         if ((r.board.edit_revision ?? r.board.revision) !== s._rev) { await reload(r); DT.toast("已读取别的窗口里的修改"); return; }
         Object.assign(clips, r.clips);
         const keepUi = s.ui;
-        Object.assign(s, { cards: [...cardsFrom(r.board, clips, s.cards)], edited: r.board.updated_at * 1000, timings: r.timings });
+        Object.assign(s, { cards: [...cardsFrom(r.board, clips, s.cards)], edited: r.board.updated_at * 1000 });
         s.ui = keepUi;
         for (const g of DT.model.segments(s)) { const x = r.board.shots.find((y) => y.id === g.id); if (x) { g.cover = x.take; g.after = x.after; } }
         lastJSON = snapshot(s);
@@ -605,7 +605,6 @@ window.DT = window.DT || {};
     if (cur() !== s) return;
     clips = { ...r.clips };
     const next = seriesFrom(r.board, clips, s);
-    next.timings = r.timings;
     DT.data.series = [next];
     lastJSON = snapshot(next);
     DT.history.back = []; DT.history.fwd = [];
@@ -642,7 +641,6 @@ window.DT = window.DT || {};
     for (const it of external.flat()) if (!library.some((x) => x.id === it.id)) library.push({ ...it, orphan: true });
     clips = { ...r.clips };
     const s = seriesFrom(r.board, clips, null);
-    s.timings = r.timings;
     DT.data.series = [s];
     // Current before the job fetch, so the jobs are applied to this series.
     ws.executing = null;

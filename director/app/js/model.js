@@ -43,6 +43,18 @@
     parentSeg(s, g) { return g && g.after ? M.seg(s, g.after) : null; },
     // The card a new generation of this segment would continue from.
     parentCard(s, g) { const p = M.parentSeg(s, g); return p ? M.cover(s, p) : null; },
+    // Display membership is independent of continuation eligibility.
+    allTakes(s, g) {
+      return s.cards.filter(c => c.seg === g.id).sort((a,b) => a.at-b.at);
+    },
+    takeNo(s, c) {
+      if (!c || c.virtual) return '—';
+      if (Number.isSafeInteger(c.takeNo) && c.takeNo > 0) return c.takeNo;
+      const list = M.allTakes(s,{id:c.seg}).filter(v=>!v.virtual);
+      let n = list.reduce((max,v)=>Math.max(max,Number(v.takeNo)||0),0);
+      for (const v of list) if (!v.takeNo) v.takeNo=++n;
+      return c.takeNo || '—';
+    },
     // Cards on the current line: same segment, same parent as a new generation would use.
     stack(s, g) {
       const p = M.parentSeg(s, g), pc = p ? M.cover(s, p) : null;
@@ -143,20 +155,6 @@
         segment?.[key] ?? series?.[key] ?? workflow?.[key] ?? CONTEXT[key]]));
       const video = Number(values.context_length), audio = Number(values.audio_context_length);
       return { ...values, effectiveAudio: values.enable_audio_context ? Math.min(video, audio || video) : 0 };
-    },
-    batchEstimate(plan, timings) {
-      const fallback = { draft: 25, refine: 50, full: 75 };
-      const measured = new Map();
-      let seconds = 0, rough = 0;
-      for (const { action } of plan) {
-        const t = timings?.[action];
-        if (t?.count > 0 && Number.isFinite(t.seconds) && t.seconds > 0) {
-          measured.set(action, t.count); seconds += t.seconds;
-        } else {
-          seconds += fallback[action] ?? fallback.full; rough++;
-        }
-      }
-      return { seconds: Math.ceil(seconds), rough, samples: [...measured.values()].reduce((a, n) => a + n, 0) };
     },
     size(set) {
       let w, h;

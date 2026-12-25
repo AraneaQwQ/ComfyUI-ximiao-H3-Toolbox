@@ -623,6 +623,72 @@ class RunnerTests(unittest.TestCase):
         self.assertFalse(self.client.submitted)
         self.assertRegex(job["error"], "2752×1536.*2048×1152")
 
+    def test_batch_redo_13(self):
+        shots = [dict(id=f"s{i}", prompt="p", after=f"s{i-1}" if i>1 else None) for i in range(1,14)]
+        pic = dict(ratio="16:9",orientation="横",megapixels=1,upscale=2)
+        bid = self.store.create_board(board(shots=shots,global_rules={"picture":pic}))["id"]
+        self.store.add_take(bid,"s1","original")
+        self.clips["original"] = dict(clip_stage="dual",first_shape=[1,16,8,48,64])
+        def plan(redo, scope=None):
+            return self.runner.batch(bid,scope,"draft",redo,preview=True)
+        self.assertEqual(len(plan(False)["plan"]),12)
+        self.assertEqual(plan(False)["conflicts"][0]["before"],(1024,768))
+        self.assertTrue(plan(True,["s2"])["conflicts"][0]["external"])
+        with self.assertRaisesRegex(store_mod.StoreError,"分辨率"):
+            self.runner.batch(bid,None,"draft")
+        self.assertEqual(len(plan(True)["plan"]),13)
+        self.assertFalse(plan(True)["conflicts"])
+        self.assertFalse(self.runner.jobs)
+        jobs=self.runner.batch(bid,None,"draft",True)["jobs"]
+        self.assertEqual(len(jobs),13)
+        for parent,child in zip(jobs,jobs[1:]):
+            self.assertEqual(child["source_job"],parent["id"])
+        self.runner.step()
+        self.client.finish("p0","new1")
+        self.runner.step()
+        self.clips["new1"]={"clip_stage":"draft"}
+        self.runner.step()
+        self.runner.step()
+        self.assertEqual(self.client.submitted[-1]["6108"]["inputs"]["clip_selection"],"new1")
+        self.assertEqual(self.store.load_board(bid)["shots"][0]["take"], "new1")
+        self._finish_batch(jobs)
+        saved = self.store.load_board(bid)
+        ids = [f"new{i}" for i in range(1, 14)]
+        self.assertEqual([s["take"] for s in saved["shots"]], ids)
+        self.assertEqual([saved["cards"][c]["parent"] for c in ids], [None] + ids[:-1])
+        self.assertIn("original", saved["cards"])
+
+    def _finish_batch(self, jobs):
+        for _ in range(100):
+            self.runner.step()
+            for pid, state in list(self.client.states.items()):
+                if state["state"] == "queued":
+                    cid = f"new{int(pid[1:]) + 1}"
+                    self.client.finish(pid, cid)
+                    self.clips[cid] = dict(clip_stage="dual")
+            if all(j["state"] == "done" for j in jobs):
+                return
+        self.fail([(j["state"], j.get("error")) for j in jobs])
+
+    def test_batch_dimensions_and_scope(self):
+        pic=dict(ratio="16:9",orientation="横",megapixels=1,upscale=2)
+        b=board(global_rules={"picture":pic})
+        parent,child=b["shots"]
+        covers={"s1":"old"}
+        clips={"old":dict(first_shape=[1,16,8,48,86],second_shape=[1,16,8,72,128])}
+        def check(plan):
+            return runner_mod._batch_conflicts(b,plan,covers,clips,None)
+        self.assertFalse(check([(child,"draft")]))
+        self.assertEqual(check([(child,"full")])[0]["stage"],"精修")
+        self.assertFalse(check([(child,"refine")]))
+        self.assertFalse(check([(parent,"full"),(child,"full")]))
+        clips["old"]={}
+        self.assertFalse(check([(child,"full")]))
+        b.pop("global_rules")
+        parent.update(pic)
+        child.update(dict(pic,orientation="竖"))
+        self.assertFalse(check([(parent,"draft"),(child,"draft")])[0]["existing"])
+
     def test_refine_dimensions(self):
         parent = dict(second_shape=[1,16,10,96,172])
         recipe = dict(ratio="16:9", orientation="横", megapixels=1.0)
@@ -1155,6 +1221,102 @@ class DirectorV2Tests(unittest.TestCase):
         self.store.add_take(self.bid, sid, cid, {"action": "draft", "passes": "双采", "after": parent})
         self.clips[cid] = {"clip_stage": "draft", "stage_recipe": {"inputs": {"27": {"text": "original"},
                                "21": {"seconds": 2}, "5994": {"references": json.dumps(REFS)}}}}
+
+    def _old_chains(self):
+        shots = [dict(id=f"s{i}", prompt="p", after=f"s{i-1}" if i in (2, 3, 5) else None)
+                 for i in range(1, 6)]
+        self.bid = self.store.create_board(board(shots=shots))["id"]
+        for i, shot in enumerate(shots, 1):
+            self.card(shot["id"], f"c{i}", f"c{i-1}" if shot["after"] else None)
+
+    def _takes(self):
+        return [s["take"] for s in self.store.load_board(self.bid)["shots"]]
+
+    def test_redo_full_chains_and_restore(self):
+        self._old_chains()
+        self.assertFalse(self.runner.batch(self.bid, None, "draft")["jobs"])
+        jobs = self.runner.batch(self.bid, None, "full", True)["jobs"]
+        self.assertEqual([j.get("replace_take") for j in jobs], ["c1", None, None, "c4", None])
+        RunnerTests._finish_batch(self, jobs)
+        self.assertEqual(self._takes(), [f"new{i}" for i in range(1, 6)])
+        saved = self.store.load_board(self.bid)
+        self.assertTrue(set(f"c{i}" for i in range(1, 6)) <= saved["cards"].keys())
+        self.runner.select_line(self.bid, "c3", "restore", saved["edit_revision"])
+        self.assertEqual(self._takes(), ["c1", "c2", "c3", "new4", "new5"])
+        self.assertEqual(len(self.client.submitted), 5)
+
+    def test_redo_local_restart(self):
+        self._old_chains()
+        self.runner.batch(self.bid, ["s2"], "draft", True)
+        self.runner = runner_mod.Runner(self.store, self.client, lambda _: self.clips)
+        self.assertEqual(self.runner.jobs[0]["replace_take"], "c2")
+        RunnerTests._finish_batch(self, self.runner.jobs)
+        self.assertEqual(self._takes(), ["c1", "new1", None, "c4", "c5"])
+        self.assertIn("c3", self.store.load_board(self.bid)["cards"])
+
+    def test_redo_failed_retry(self):
+        self._old_chains()
+        a, b = self.runner.batch(self.bid, ["s1", "s2"], "draft", True)["jobs"]
+        self.runner.step()
+        self.client.states["p0"] = {"state": "error", "error": "OOM"}
+        self.runner.step()
+        self.runner.step()
+        self.assertEqual([a["state"], b["state"]], ["failed", "blocked"])
+        self.assertEqual(self._takes()[:3], ["c1", "c2", "c3"])
+        jobs = self.runner.retry(a["id"]) + self.runner.retry(b["id"])
+        RunnerTests._finish_batch(self, jobs)
+        self.assertEqual(self._takes()[:3], ["new2", "new3", None])
+
+    def test_batch_cancel_scope_and_race(self):
+        self._old_chains()
+        a, b, c = self.runner.batch(self.bid, ["s1", "s2", "s3"], "draft", True)["jobs"]
+        other = self.store.create_board(board())["id"]
+        d, = self.runner.enqueue(other, ["s1"], "draft")
+        ids = [j["id"] for j in (a, b, d)]
+        self.runner.step()
+        self.assertEqual(self.runner.cancel_batch(self.bid, ids, False), {"cancelled": 1, "skipped": 2})
+        self.assertEqual([j["state"] for j in (a,b,c,d)], ["queued", "cancelled", "waiting", "waiting"])
+        self.assertFalse(self.client.cancelled)
+        self.assertEqual(self.runner.cancel_batch("*", ids, True)["cancelled"], 2)
+        self.assertEqual(self.client.cancelled, ["p0"])
+        self.assertEqual(self.runner.cancel_batch("*", ids, True)["cancelled"], 0)
+        self.assertEqual(c["state"], "waiting")
+        self.assertEqual(self._takes(), [f"c{i}" for i in range(1, 6)])
+        self.assertEqual(self.runner.retry(a["id"])[0]["state"], "waiting")
+
+    def test_batch_cancel_protected(self):
+        self._old_chains()
+        jobs = self.runner.batch(self.bid, None, "draft", True)["jobs"]
+        ids = [j["id"] for j in jobs]
+        for j, state in zip(jobs, ("unconfirmed", "done", "failed", "running", "submitting")):
+            j.update(state=state, prompt_id=j["id"])
+        for scope, active in [(None, True), ("", True), ("*", "false")]:
+            with self.assertRaises(store_mod.StoreError):
+                self.runner.cancel_batch(scope, ids, active)
+        self.assertEqual(self.runner.cancel_batch("*", ids, True)["cancelled"], 2)
+        self.assertEqual(self.client.cancelled, [ids[3]])
+        self.assertEqual([j["state"] for j in jobs[:3]], ["unconfirmed", "done", "failed"])
+        self.assertEqual([j["state"] for j in self.store.load_jobs()][-2:], ["cancelled"] * 2)
+
+    def test_redo_cancel_pending(self):
+        self._old_chains()
+        jobs = self.runner.batch(self.bid, ["s1", "s2"], "draft", True)["jobs"]
+        self.assertFalse(self.runner.batch(self.bid, ["s1", "s2"], "draft", True)["jobs"])
+        self.runner.cancel(jobs[0]["id"])
+        self.runner.step()
+        self.assertEqual(self._takes(), [f"c{i}" for i in range(1, 6)])
+        self.assertFalse(self.client.submitted)
+
+    def test_redo_manual_wins(self):
+        self._old_chains()
+        self.card("s1", "other")
+        jobs = self.runner.batch(self.bid, ["s1"], "draft", True)["jobs"]
+        self.runner.step()
+        rev = self.store.load_board(self.bid)["edit_revision"]
+        self.runner.select_line(self.bid, "other", "select", rev)
+        RunnerTests._finish_batch(self, jobs)
+        self.assertEqual(self._takes()[0], "other")
+        self.assertIn("new1", self.store.load_board(self.bid)["cards"])
 
     def test_single_rerun_replaces_current_and_clears_only_dependent_shots(self):
         shots = [{"id": f"s{i}", "prompt": "test", "after": f"s{i-1}" if 1 < i < 7 else None}

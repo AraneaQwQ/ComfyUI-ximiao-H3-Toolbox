@@ -1,0 +1,25 @@
+{
+  "name": "H3 导演台",
+  "short_name": "H3导演台",
+  "id": "/",
+  "start_url": "/relay/login",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#17181b",
+  "theme_color": "#1c1e22",
+  "icons": [
+    {
+      "src": "/amiaomiao_h3/director/app/assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/amiaomiao_h3/director/app/assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

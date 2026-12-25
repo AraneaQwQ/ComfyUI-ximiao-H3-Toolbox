@@ -518,6 +518,7 @@ window.DT = window.DT || {};
         updateInert();
         wrap.inert = true;
         const parent = top();
+        untrack?.();
         onClose?.(val);
         if (top() === parent && !focus(prev) && !focus(returnFocus?.()) && parent) {
           focus(parent.initial()) || focus(parent.surface);
@@ -541,6 +542,7 @@ window.DT = window.DT || {};
       if(resize && !icon)enableResize(surface,resize);
       const entry = { wrap, surface, close, initial };
       stack.push(entry);
+      const untrack = DT.trackLayer?.(close);
       updateInert();
       requestAnimationFrame(() => { if (!done) wrap.classList.add("on"); });
       init?.(wrap, close);

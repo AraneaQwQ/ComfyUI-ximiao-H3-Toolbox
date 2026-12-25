@@ -1,0 +1,127 @@
+/* 导演台：离线使用 / 在线访问 悬浮胶囊与登录弹窗 */
+.h3r-fab {
+  position: fixed;
+  right: 14px;
+  bottom: 14px;
+  z-index: 9990;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 999px;
+  background: #212328;
+  color: #eef1f6;
+  font: 600 12px/1 "HarmonyOS Sans SC", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  box-shadow: 0 0 0 1px rgba(255,255,255,.10), 0 8px 24px rgba(0,0,0,.45);
+  cursor: pointer;
+}
+.h3r-fab:hover { background: #2b2e34; }
+.h3r-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #8c97aa;
+}
+.h3r-fab.is-on .h3r-dot {
+  background: #3fc8b4;
+  box-shadow: 0 0 8px #3fc8b4;
+}
+.h3r-fab.is-wait .h3r-dot {
+  background: #e8b24f;
+}
+
+.h3r-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 9995;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(0,0,0,.55);
+  backdrop-filter: blur(4px);
+}
+.h3r-mask[hidden] { display: none !important; }
+.h3r-card {
+  width: 100%;
+  max-width: 380px;
+  background: #212328;
+  color: #eef1f6;
+  border-radius: 16px;
+  padding: 20px;
+  box-shadow: 0 0 0 1px rgba(255,255,255,.08), 0 20px 50px rgba(0,0,0,.6);
+  font: 13px/1.5 "HarmonyOS Sans SC", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+}
+.h3r-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.h3r-title { font-size: 16px; font-weight: 700; }
+.h3r-close {
+  border: 0;
+  background: transparent;
+  color: #9da8bb;
+  font-size: 18px;
+  cursor: pointer;
+  padding: 2px 6px;
+}
+.h3r-seg {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  background: #131417;
+  padding: 4px;
+  border-radius: 10px;
+  margin-bottom: 14px;
+}
+.h3r-seg button {
+  height: 34px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #9da8bb;
+  font-weight: 600;
+  cursor: pointer;
+}
+.h3r-seg button.on { background: #2e3138; color: #eef1f6; }
+.h3r-field { margin-bottom: 10px; }
+.h3r-field label { display: block; font-size: 12px; color: #9da8bb; margin-bottom: 4px; }
+.h3r-field input {
+  width: 100%;
+  height: 38px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: #131417;
+  color: #eef1f6;
+  font-size: 15px;
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.06);
+}
+.h3r-btn {
+  width: 100%;
+  height: 40px;
+  margin-top: 6px;
+  border: 0;
+  border-radius: 8px;
+  background: #3fc8b4;
+  color: #0d1d1a;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.h3r-btn.sec { background: #2e3138; color: #eef1f6; }
+.h3r-btn.danger { background: rgba(255,139,139,.16); color: #ff8b8b; }
+.h3r-msg { margin-top: 8px; font-size: 12px; color: #ff8b8b; min-height: 16px; }
+.h3r-info {
+  background: #131417;
+  border-radius: 10px;
+  padding: 12px;
+  font-size: 12px;
+  color: #aab4c6;
+  margin-bottom: 12px;
+  word-break: break-all;
+}
+.h3r-info b { color: #eef1f6; }

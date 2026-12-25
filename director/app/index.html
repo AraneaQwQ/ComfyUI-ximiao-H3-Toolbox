@@ -2,34 +2,50 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1c1e22">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.json?v=3">
+<link rel="apple-touch-icon" href="assets/icon-192.png?v=3">
 <title>导演台</title>
 <script src="js/appearance.js"></script>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="icons.css">
-<link rel="stylesheet" href="css/base.css">
-<link rel="stylesheet" href="css/shelf.css">
-<link rel="stylesheet" href="css/board.css">
-<link rel="stylesheet" href="css/player.css">
-<link rel="stylesheet" href="css/appearance.css">
+<link rel="stylesheet" href="icons.css?v=4">
+<link rel="stylesheet" href="css/base.css?v=3">
+<link rel="stylesheet" href="css/shelf.css?v=3">
+<link rel="stylesheet" href="css/board.css?v=3">
+<link rel="stylesheet" href="css/player.css?v=3">
+<link rel="stylesheet" href="css/appearance.css?v=3">
+<link rel="stylesheet" href="css/mobile.css?v=26">
+<link rel="stylesheet" href="css/remote.css?v=3">
 </head>
 <body>
 <div id="shelf" class="shelf" hidden></div>
 <div id="desk" class="desk" hidden></div>
-<script src="js/core.js"></script>
-<script src="js/api.js"></script>
+<script src="js/core.js?v=26"></script>
+<script src="js/api.js?v=25"></script>
 <script src="js/data.js"></script>
-<script src="js/model.js"></script>
+<script src="js/model.js?v=30"></script>
 <script src="js/prompt.js"></script>
 <script src="js/player.js"></script>
 <script src="js/compare.js"></script>
 <script src="js/reference.js"></script>
-<script src="js/shelf.js"></script>
-<script src="js/desk.js"></script>
-<script src="js/editor.js"></script>
-<script src="js/views.js"></script>
+<script src="js/shelf.js?v=6"></script>
+<script src="js/desk.js?v=30"></script>
+<script src="js/editor.js?v=30"></script>
+<script src="js/views.js?v=30"></script>
 <script src="js/recent-keys.js"></script>
-<script src="js/sync.js"></script>
-<script src="js/ingest.js"></script>
-<script src="js/app.js"></script>
+<script src="js/sync.js?v=30"></script>
+<script src="js/ingest.js?v=28"></script>
+<script src="js/app.js?v=26"></script>
+<script src="js/remote.js?v=23"></script>
+<script>
+if ("serviceWorker" in navigator && location.protocol === "https:") {
+  var swScope = (location.hostname === "127.0.0.1" || location.hostname === "localhost") ? "/amiaomiao_h3/director/app/" : "/";
+  navigator.serviceWorker.register("sw.js", { scope: swScope }).catch(() => {});
+}
+</script>
 </body>
 </html>

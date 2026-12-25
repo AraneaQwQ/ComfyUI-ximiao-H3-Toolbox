@@ -194,12 +194,6 @@ test("continuation preserves overrides equal to defaults, false, and the follow-
   } finally { for (const key of DT.model.contextKeys) delete wf[key]; }
 });
 
-test("batch estimates use action-specific medians and count historical samples once", () => {
-  const plan = ["draft", "draft", "refine", "full"].map((action) => ({ action }));
-  assert.deepEqual(DT.model.batchEstimate(plan, { draft: { count: 3, seconds: 12.4 }, refine: { count: 0, seconds: null }, full: { count: 2, seconds: 100 } }),
-    { seconds: 175, samples: 5, rough: 1 });
-});
-
 test("whole-file audio stays whole-file", () => {
   const doc = S.docFromRefs({ image: [], video: [], audio: [{ id: "input/amiaomiao-h3-refs/audio/P/v.wav", purpose: "未设置", start: 0, end: null }] });
   assert.equal(doc.audios[0].duration, 0);

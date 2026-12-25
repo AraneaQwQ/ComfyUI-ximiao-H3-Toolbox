@@ -5,7 +5,6 @@ import asyncio
 import logging
 import os
 import threading
-from statistics import median
 import uuid
 from typing import Any, Dict
 from urllib.parse import urlsplit
@@ -80,6 +79,7 @@ def load_job_clips(project: str, clip_ids=None, *, video_stats=False) -> Dict[st
                                "director_prompts": card.get("director_prompts") or {},
                                "stage_recipe": card.get("stage_recipe"), "seed": card.get("seed"),
                                "seeds": card.get("seeds"), "parent_clip_id": parent if parent and parent.startswith("clip_") else None}
+                result[cid]["first_shape"] = ((card.get("variants") or {}).get("一采") or {}).get("video_shape")
                 result[cid]["second_shape"] = ((card.get("variants") or {}).get("二采") or {}).get("video_shape")
                 result[cid]["gen_meta"] = card.get("gen_meta")
                 if video_stats:
@@ -280,13 +280,8 @@ def register_director_routes():
         clips = {} if media == "none" else await asyncio.to_thread(load_clips, board.get("project", ""),
                                                             set(board["cards"]) if media == "board" else None)
         settings = {cid: c["settings"] for cid, c in board["cards"].items()}
-        timings = {}
-        for action in ("draft", "refine", "full"):
-            samples = [card.get("took", {}).get(action) for card in board["cards"].values()]
-            samples = [value for value in samples if isinstance(value, (float, int)) and value > 0]
-            timings[action] = {"count": len(samples), "seconds": median(samples) if samples else None}
         return ok({"board": board, "takes": takes, "clips": clips, "card_settings": settings,
-                   "timings": timings, "media_checked": media != "none"})
+                   "media_checked": media != "none"})
 
     @routes.put(base + "/boards/{board_id}")
     @guarded
@@ -461,6 +456,13 @@ def register_director_routes():
                                        data.get("revision")))
         return ok({"jobs": jobs})
 
+    @routes.post(base + "/jobs/cancel-batch")
+    @guarded
+    async def cancel_batch(request):
+        data = await body(request)
+        return ok(await asyncio.to_thread(runner().cancel_batch, data.get("board"),
+                                          data.get("ids"), data.get("include_active")))
+
     @routes.post(base + "/jobs/{job_id}/cancel")
     @guarded
     async def cancel(request):
@@ -516,6 +518,9 @@ def register_director_routes():
         if not path.startswith(APP_DIR + os.sep) or not os.path.isfile(path):
             raise web.HTTPNotFound()
         return web.FileResponse(path, headers={"Cache-Control": "no-cache"})
+
+    from .remote import install as install_remote
+    install_remote(routes, server.app, lambda: _local_url(server))
 
     # Start the runner once the event loop is serving, so a restart marks stale jobs promptly.
     async def on_startup(app):

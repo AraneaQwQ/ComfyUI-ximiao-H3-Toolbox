@@ -59,6 +59,7 @@ window.DT = window.DT || {};
     deleteTemplate: (id, confirm) => post(`${BASE}/templates/${encodeURIComponent(id)}/delete`, { confirm }),
     jobs: (board) => get(`${BASE}/jobs?${q({ board })}`),
     enqueue: (body) => post(`${BASE}/jobs`, body),
+    cancelBatch: (data) => post(`${BASE}/jobs/cancel-batch`, data),
     cancel: (jid) => post(`${BASE}/jobs/${jid}/cancel`),
     retry: (jid) => post(`${BASE}/jobs/${jid}/retry`),
     recheck: (jid) => post(`${BASE}/jobs/${jid}/recheck`),
