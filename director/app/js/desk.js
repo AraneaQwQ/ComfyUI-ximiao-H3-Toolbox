@@ -105,6 +105,16 @@
       if (g.id !== S().ui.seg) continue;
       const note = $("#editor .ed-foot-note .dot"); if (note) note.textContent = info ? `生成中 · ${info.text}` : "生成中";
       const nb = $("#editor .notice.is-run"); if (nb && info) { nb.querySelector("p").textContent = info.text; nb.querySelector(".bar i").style.width = `${Math.round(info.ratio * 100)}%`; }
+      const thumb=$("#insp [data-render-job]");
+      if(thumb && info && thumb.dataset.renderJob===String(info.job.id)){
+        const frame=thumb.querySelector("[data-render-frame]");
+        if(info.pv.still && frame.getAttribute("src")!==info.pv.still){
+          frame.src=info.pv.still;
+          frame.hidden=false;
+          frame.previousElementSibling.hidden=true;
+        }
+        thumb.querySelector(".render-progress").style.width=Math.round(info.ratio*100)+"%";
+      }
       const panel = $("#livePanel");
       if (panel && panel.getClientRects().length && !liveDialog) drawLive(panel, info, s, g);
       else clearLive(panel);
@@ -1025,6 +1035,16 @@
     return previous && previous !== target ? hint + `<div class="notice" data-size-conflict><i class="pi pi-exclamation-triangle"></i><div>上游精修为 ${previous}，与预计尺寸不一致。请核对${s.rules?.picture ? "全剧生成设置中的" : ""}精修倍率。</div></div>` : hint;
   }
 
+  function renderingJob(s,g,v) {
+    if(!v?.pending || g.job!=="running" || DT.sync.recoveryCard(v))return null;
+    return DT.data.jobs.find(j=>j.series===s.id && j.seg===g.id && (j.raw?.state??j.state)==="running" &&
+      (v.virtual ? j.id===v.jobId : j.raw?.action==="refine" && (j.raw.refine_take||g.cover)===v.id));
+  }
+  function returnLive(){
+    ui.inspect=ui.previewDuringRun=null;
+    ui.pmode="play";ui.ab=null;
+    renderInspector();
+  }
   function versionStrip(s,g,c) {
     const list = M.allTakes(s,g);
     if (!list.length && !c) return "";
@@ -1040,13 +1060,15 @@
       ${g.job==="running" && c ? '<button class="btn sm" data-act="return-live"><i class="pi pi-video"></i> 返回实时预览</button>' :
       `<button class="btn sm" data-act="back-cover" ${main<0||main===current?"disabled":""}>${main<0?"暂无正片":(main===current?"✓ 正片":"回到正片")+" V"+M.takeNo(s,list[main])}</button>`}</header>
       <div class="version-track" role="group" aria-label="切换查看版本">${list.map((v,i)=>{
+        const running=renderingJob(s,g,v);
+        const waiting=v.pending&&!running&&!DT.sync.recoveryCard(v);
         const failed=v.stage==="failed" && v.jobId;
-        const stage=DT.sync.recoveryCard(v)?DT.sync.recoveryLabel(DT.sync.recoveryCard(v)):failed?"查看错误":v.pending?"生成中":v.virtual||v.missing||v.stage==="failed"?"不可用":v.stage==="final"?"精修":"草稿";
-        const label="V"+M.takeNo(s,v)+" "+stage+(i===main?" 正片":"");
+        const stage=DT.sync.recoveryCard(v)?DT.sync.recoveryLabel(DT.sync.recoveryCard(v)):failed?"查看错误":waiting?"排队中":v.pending?"生成中":v.virtual||v.missing||v.stage==="failed"?"不可用":v.stage==="final"?"精修":"草稿";
+        const label=running?"查看实时预览":waiting?"查看排队状态":"V"+M.takeNo(s,v)+" "+stage+(i===main?" 正片":"");
         const on=isFavorite(s,g,v.id);
-        return `<div class="version-cell"><button data-base-label="${label}" data-version-index="${i}" data-version-id="${esc(v.id)}" aria-label="${label}" aria-pressed="${i===current}" ${failed?`data-job-error="${esc(v.jobId)}"`:v.virtual||v.pending?"disabled":""}>
-          <span class="version-thumb"><em class="ab-mark"></em>${v.img?`<img src="${esc(DT.u.img(v))}" alt="">`:'<i class="pi pi-video"></i>'}
-          ${i===main?'<b>正片</b>':""}</span><span>V${M.takeNo(s,v)} · ${stage}${!v.virtual && !M.stack(s,g).includes(v) ? " · 旧" : ""}</span></button>
+        return `<div class="version-cell"><button data-base-label="${label}" data-version-index="${i}" data-version-id="${esc(v.id)}" aria-label="${label}" aria-pressed="${running?!c:i===current}" ${running?`data-render-job="${esc(running.id)}"`:waiting?"data-waiting":failed?`data-job-error="${esc(v.jobId)}"`:v.virtual||v.pending?"disabled":""}>
+          <span class="version-thumb"><em class="ab-mark"></em>${running?`<i class="pi pi-video"></i><img hidden alt="" data-render-frame><i class="render-progress"></i>`:v.img?`<img src="${esc(DT.u.img(v))}" alt="">`:'<i class="pi pi-video"></i>'}
+          ${i===main?'<b>正片</b>':""}</span><span>${v.virtual&&v.pending?"":"V"+M.takeNo(s,v)+" · "}${stage}${!v.virtual && !M.stack(s,g).includes(v) ? " · 旧" : ""}</span></button>
           <button class="version-star" data-favorite-id="${esc(v.id)}" aria-pressed="${on}" title="${favoriteLabel(M.takeNo(s,v)-1,on)}" aria-label="${favoriteLabel(M.takeNo(s,v)-1,on)}" ${canAdopt(v)?"":"disabled"}><i class="pi ${on?"pi-star-fill":"pi-star"}"></i></button></div>`;
       }).join("")}</div>
       <footer><strong aria-live="polite">${viewing}</strong><span title="仅保存在本浏览器">收藏 <b data-fav-total>${list.filter(v=>isFavorite(s,g,v.id)).length}</b></span>
@@ -1058,6 +1080,8 @@
   function inspectVersion(id) {
     const g=cur(), list=M.allTakes(S(),g);
     const v=list.find(item=>item.id===id);
+    if(renderingJob(S(),g,v))return returnLive();
+    if(v?.pending&&!DT.sync.recoveryCard(v))return DT.toast("排队中，开始生成后可查看实时预览");
     if (!v || v.virtual || v.pending) return;
     const active=$('#insp [data-version-id][aria-pressed="true"]');
     const start=active?.getBoundingClientRect().left;
@@ -2075,11 +2099,7 @@
           inspectVersion(quick.dataset.versionId);
         return;
       }
-      if (act==="return-live") {
-        ui.inspect = ui.previewDuringRun = null;
-        ui.pmode = "play"; ui.ab = null;
-        return renderInspector();
-      }
+      if (act==="return-live") return returnLive();
       if (act==="back-cover") return inspectVersion(cur().cover);
       const pm = t.closest("[data-pmode]"); if (pm) {
         if(pm.disabled || pm.getAttribute("aria-pressed")==="true")return;

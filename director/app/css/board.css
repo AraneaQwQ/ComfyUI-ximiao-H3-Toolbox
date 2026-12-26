@@ -2740,3 +2740,5 @@ kbd.key { display: inline-grid; place-items: center; min-width: 22px; height: 22
 .duration-mode .seg{display:grid;grid-template-columns:1fr 1fr}
 .duration-mode .seg button{padding-inline:3px;justify-content:center;white-space:nowrap}
 .duration-mode select.field{width:100%;min-width:0;padding-inline:5px}
+
+.version-thumb .render-progress{position:absolute;bottom:0;left:0;height:3px;width:0;background:var(--accent)}
