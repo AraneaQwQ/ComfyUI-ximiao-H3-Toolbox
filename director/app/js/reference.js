@@ -179,6 +179,120 @@
   function summary() {
     return KINDS.map(([k, label]) => `${label} ${DT.data.library[k].filter((it) => !it.orphan).length}`).join(" · ");
   }
+  const undoBySeries=new WeakMap();
+  function demoUndo(series,kind){
+    if(!undoBySeries.has(series))undoBySeries.set(series,new Map());
+    const stacks=undoBySeries.get(series),key=JSON.stringify([series.refProject||series.project,kind]);
+    if(!stacks.has(key))stacks.set(key,[]);
+    return stacks.get(key);
+  }
+  function libraryActions({series,current,root,choices,usage,draw,paintInfo,getBusy,setBusy,valid=()=>true,demoKind}){
+    async function edit(rows, patch, remove = false, impact) {
+      if (getBusy() || !rows.length || !stillHere()) return;
+      setBusy(true); paintInfo();
+      try {
+        if (DT.live) {
+          await DT.sync.editLibrary(current, rows[0].k, rows.map(({ it }) => it.id), patch, remove, impact);
+        } else if (!remove) rows.forEach(({ it }) => Object.assign(it, patch));
+        else {
+          const stack = demoUndo(series,rows[0].k);
+          stack.push(rows.map(r=>r.it));
+          rows.forEach(({ it }) => { it.orphan = true; });
+        }
+        DT.toast(remove ? "已解除项目关联，原文件已保留" : "素材信息已保存");
+      } catch (err) { DT.toast(err.message); }
+      finally { setBusy(false); if (root.isConnected) draw(); }
+    }
+    const stillHere = () => root.isConnected && DT.model.series() === series &&
+      current === (series.refProject || series.project) && (!DT.live || current === DT.data.libraryProject) && valid();
+    async function historyDialog() {
+      if (getBusy() || !stillHere()) return;
+      setBusy(true);
+      try {
+        if(!DT.live){
+          const stack=demoUndo(series,demoKind);
+          if(!stack.length)return DT.toast("没有可恢复的关联");
+          stack.pop().forEach(it=>it.orphan=false);
+          draw();DT.toast("已恢复上一批关联");return;
+        }
+        const records = await Promise.all(["image", "audio"].map(async kind => ({
+          kind, ...await DT.api.referenceChange({action:"list", project:current, kind})
+        })));
+        if (!stillHere()) return;
+        const panel = h('<div class="dlg-text"><p>每类可按解除顺序逐批撤销，最多保留 50 批。恢复前会核对目录和原文件。</p></div>');
+        for (const r of records.filter(x => x.token)) {
+          const term = r.kind === "image" ? "图片" : "音频";
+          const block = h('<section><p></p><p></p><button class="btn sm"></button></section>');
+          block.children[0].textContent = term + " · " + r.count + " 项 · " + new Date(r.at*1000).toLocaleString();
+          block.children[1].textContent = r.labels.join("、") + (r.count > r.labels.length ? "…" : "");
+          const button = block.querySelector("button");
+          button.textContent = r.available ? "恢复这批" + term : "目录已变化，无法直接恢复";
+          button.disabled = !r.available;
+          button.onclick = async () => {
+            if (getBusy() || !stillHere()) return;
+            setBusy(true); button.disabled = true;
+            try {
+              const result = await DT.api.referenceChange({action:"restore", project:current, kind:r.kind, token:r.token});
+              if (!stillHere()) return;
+              await DT.sync.refreshReferenceProject(current, series);
+              if (stillHere()) { draw(); dialog.close(); DT.toast(result.journal_pending ? "关联已恢复，恢复记录未写完，请检查磁盘" : "已恢复" + r.count + "项" + term + "关联"); }
+            } catch (err) { DT.toast(err.message); button.disabled = false; }
+            finally { setBusy(false); }
+          };
+          panel.append(block);
+        }
+        if (!panel.querySelector("section")) panel.append("本项目暂无可恢复的记录。");
+        const dialog = DT.dialog.open({title:"恢复项目关联", sub:current, body:panel, buttons:[{label:"关闭"}]});
+      } catch (err) { DT.toast(err.message); }
+      finally { setBusy(false); }
+    }
+    async function remove(rows,keepers,revision) {
+      if (getBusy() || !stillHere() || !rows.length || rows.some(r => r.k === "video" || r.k !== rows[0].k)) return;
+      const ids = rows.map(r => r.it.id), kind = rows[0].k;
+      const active = () => stillHere() && rows.every(r=>DT.data.library[r.k].includes(r.it)&&!r.it.orphan);
+      let impact;
+      if (DT.live) {
+        setBusy(true); paintInfo();
+        try {
+          impact = await DT.api.referenceImpact(current, kind, ids);
+          if(keepers&&revision!==impact?.revision)throw Error("素材库已变化，请重新查重");
+          if (!impact?.revision || !impact.counts) throw new Error("未取得引用检查结果");
+        } catch (err) {
+          DT.toast(err.message); return;
+        } finally {
+          setBusy(false);
+          if (root.isConnected) paintInfo();
+        }
+        if (!active() || JSON.stringify(choices().map(r => r.key)) !== JSON.stringify(rows.map(r => r.key))) return;
+      }
+      const affected = [...new Set(rows.flatMap(usage))].map(g => "第 " + DT.model.no(series, g) + " 段 " + (g.title || "未命名"));
+      const parked = DT.model.bench(series)[kind].filter(r => ids.includes(r.id)).length;
+      const c = impact?.counts;
+      const detail = c ? [
+        "已核对 " + impact.files + " 个文件，其他素材卡引用 " + c.catalogs + " 处",
+        "剧本 " + c.boards + " 处 · 历史 " + c.history + " 处 · 其他任务记录 " + c.jobs + " 处 · 模板 " + c.templates + " 处",
+        "独立片段历史 " + c.clips + " 处",
+        impact.queue_ok ? "实时队列 · 运行中 " + c.running + " 处 · 排队中 " + c.waiting + " 处" : "实时队列不可读取，请稍后重新核对。",
+        "后续改动目录或原文件会阻止恢复。",
+        c.pending && "未完成任务仍引用所选素材 " + c.pending + " 处。",
+        impact.linked && "有 " + impact.linked + " 个文件存在硬链接。",
+        c.unknown && "有 " + c.unknown + " 处无法核验，引用统计可能不完整。",
+        "统计仅覆盖已保存的可识别引用，不能据此删除文件。"
+      ] : ["演示模式未扫描磁盘引用。"];
+      if (affected.length) detail.unshift("本剧正在使用：" + affected.join("、"));
+      if (parked) detail.unshift("剧集候场 " + parked + " 项");
+      DT.dialog.open({
+        title: keepers ? "收起 "+ids.length+" 张重复库卡？" : "从「" + current + "」素材库移除 " + ids.length + " 项？",
+        body: '<div class="dlg-text">保留原文件、段落和候场引用。可在「恢复关联」中撤销。' +
+          detail.filter(Boolean).map(line => "<p>" + esc(line) + "</p>").join("") + "</div>",
+        buttons: impact && !impact.queue_ok ? [{ label:"关闭" }] : [{ label: keepers?"确认整理":"从素材库移除", kind: "danger", risky: true, run: () => {
+          if (!active()) return DT.toast("项目已切换，请重新选择");
+          edit(rows, {}, true, keepers?{...impact,keepers}:impact);
+        } }, { label: "取消" }]
+      });
+    }
+    return {edit,remove,historyDialog};
+  }
   function mountLibrary(host, series, kind, locateId) {
     const current = series.refProject || series.project;
     const scope = JSON.stringify([series.id, current]);
@@ -219,7 +333,7 @@
         <section class="rm-usage"><h4>本剧引用</h4>${DT.model.bench(series)[k].some((r) => r.id === one.it.id) ? '<p class="t2">已加入剧集候场</p>' : ""}${used.length ? used.map((g) => `<p class="t2">第 ${DT.model.no(series, g)} 段 · ${esc(g.title || "未命名段落")}</p>`).join("") : '<span class="t2">没有段落引用</span>'}</section></div>`
         : rows.length ? `<div class="rm-inspect"><h3>已选 ${rows.length} 项</h3>${editable ? `<form class="rm-form"><label>批量改用途<select class="field" name="purpose">${DT.editor.PURPOSES[k].map((p) => `<option>${esc(p)}</option>`).join("")}</select></label><button class="btn sm" type="submit" ${busy ? "disabled" : ""}>应用用途</button></form>` : ""}</div>`
           : '<div class="empty sm"><p>未选中素材</p></div>';
-      if (editable && k !== "video") info.insertAdjacentHTML("beforeend", `<button class="btn is-ghost sm rm-remove" data-rm-act="remove" ${busy ? "disabled" : ""}>${busy ? "处理中…" : "解除项目关联"}</button>`);
+      if (editable && k !== "video") info.insertAdjacentHTML("beforeend", `<button class="btn is-ghost sm rm-remove" data-rm-act="remove" ${busy ? "disabled" : ""}>${busy ? "处理中…" : "从本剧素材库移除"}</button>`);
     }
     function draw() {
       usages = new Map();
@@ -273,99 +387,8 @@
       media.querySelectorAll("[data-rm-key]").forEach((el) => el.setAttribute("aria-pressed", selected.has(el.dataset.rmKey)));
       paintInfo();
     }
-    async function edit(rows, patch, remove = false, impact) {
-      if (busy || !rows.length) return;
-      busy = true; paintInfo();
-      try {
-        if (DT.live) {
-          await DT.sync.editLibrary(current, rows[0].k, rows.map(({ it }) => it.id), patch, remove, impact);
-        } else if (!remove) rows.forEach(({ it }) => Object.assign(it, patch));
-        else rows.forEach(({ it }) => { it.orphan = true; });
-        DT.toast(remove ? "已解除项目关联，原文件已保留" : "素材信息已保存");
-      } catch (err) { DT.toast(err.message); }
-      finally { busy = false; if (root.isConnected) draw(); }
-    }
-    const stillHere = () => root.isConnected && DT.model.series() === series &&
-      current === (series.refProject || series.project) && current === DT.data.libraryProject;
-    async function historyDialog() {
-      if (busy || !stillHere()) return;
-      busy = true;
-      try {
-        const records = await Promise.all(["image", "audio"].map(async kind => ({
-          kind, ...await DT.api.referenceChange({action:"list", project:current, kind})
-        })));
-        if (!stillHere()) return;
-        const panel = h('<div class="dlg-text"><p>每类可按解除顺序逐批撤销，最多保留 50 批。恢复前会核对目录和原文件。</p></div>');
-        for (const r of records.filter(x => x.token)) {
-          const term = r.kind === "image" ? "图片" : "音频";
-          const block = h('<section><p></p><p></p><button class="btn sm"></button></section>');
-          block.children[0].textContent = term + " · " + r.count + " 项 · " + new Date(r.at*1000).toLocaleString();
-          block.children[1].textContent = r.labels.join("、") + (r.count > r.labels.length ? "…" : "");
-          const button = block.querySelector("button");
-          button.textContent = r.available ? "恢复这批" + term : "目录已变化，无法直接恢复";
-          button.disabled = !r.available;
-          button.onclick = async () => {
-            if (busy || !stillHere()) return;
-            busy = true; button.disabled = true;
-            try {
-              const result = await DT.api.referenceChange({action:"restore", project:current, kind:r.kind, token:r.token});
-              if (!stillHere()) return;
-              await DT.sync.loadLibrary(current, series);
-              if (stillHere()) { draw(); dialog.close(); DT.toast(result.journal_pending ? "关联已恢复，恢复记录未写完，请检查磁盘" : "已恢复" + r.count + "项" + term + "关联"); }
-            } catch (err) { DT.toast(err.message); button.disabled = false; }
-            finally { busy = false; }
-          };
-          panel.append(block);
-        }
-        if (!panel.querySelector("section")) panel.append("本项目暂无可恢复的记录。");
-        const dialog = DT.dialog.open({title:"恢复项目关联", sub:current, body:panel, buttons:[{label:"关闭"}]});
-      } catch (err) { DT.toast(err.message); }
-      finally { busy = false; }
-    }
-    async function remove(rows) {
-      if (busy || !rows.length || rows.some(r => r.k === "video" || r.k !== rows[0].k)) return;
-      const ids = rows.map(r => r.it.id), kind = rows[0].k;
-      const active = stillHere;
-      let impact;
-      if (DT.live) {
-        busy = true; paintInfo();
-        try {
-          impact = await DT.api.referenceImpact(current, kind, ids);
-          if (!impact?.revision || !impact.counts) throw new Error("未取得引用检查结果");
-        } catch (err) {
-          DT.toast(err.message); return;
-        } finally {
-          busy = false;
-          if (root.isConnected) paintInfo();
-        }
-        if (!active() || JSON.stringify(choices().map(r => r.key)) !== JSON.stringify(rows.map(r => r.key))) return;
-      }
-      const affected = [...new Set(rows.flatMap(usage))].map(g => "第 " + DT.model.no(series, g) + " 段 " + (g.title || "未命名"));
-      const parked = DT.model.bench(series)[kind].filter(r => ids.includes(r.id)).length;
-      const c = impact?.counts;
-      const detail = c ? [
-        "已核对 " + impact.files + " 个文件，其他素材卡引用 " + c.catalogs + " 处",
-        "剧本 " + c.boards + " 处 · 历史 " + c.history + " 处 · 其他任务记录 " + c.jobs + " 处 · 模板 " + c.templates + " 处",
-        "独立片段历史 " + c.clips + " 处",
-        impact.queue_ok ? "实时队列 · 运行中 " + c.running + " 处 · 排队中 " + c.waiting + " 处" : "实时队列不可读取，请稍后重新核对。",
-        "解除后可在「恢复关联」中撤销。后续改动目录或原文件会阻止恢复。",
-        c.pending && "未完成任务仍引用所选素材 " + c.pending + " 处。",
-        impact.linked && "有 " + impact.linked + " 个文件存在硬链接。",
-        c.unknown && "有 " + c.unknown + " 处无法核验，引用统计可能不完整。",
-        "统计仅覆盖已保存的可识别引用，不能据此删除文件。"
-      ] : ["演示模式未扫描磁盘引用。"];
-      if (affected.length) detail.unshift("本剧正在使用：" + affected.join("、"));
-      if (parked) detail.unshift("剧集候场 " + parked + " 项");
-      DT.dialog.open({
-        title: "解除「" + current + "」中 " + ids.length + " 项关联？",
-        body: '<div class="dlg-text">仅从项目素材库移除。保留原文件、段落和候场引用。' +
-          detail.filter(Boolean).map(line => "<p>" + esc(line) + "</p>").join("") + "</div>",
-        buttons: impact && !impact.queue_ok ? [{ label:"关闭" }] : [{ label: "解除关联", kind: "danger", risky: true, run: () => {
-          if (DT.live && !active()) return DT.toast("项目已切换，请重新选择");
-          edit(rows, {}, true, impact);
-        } }, { label: "取消" }]
-      });
-    }
+    const {edit,remove,historyDialog}=libraryActions({series,current,root,choices,usage,draw,paintInfo,
+      getBusy:()=>busy,setBusy:v=>busy=v});
     async function upload(files) {
       if (!DT.live || busy || !files.length) return;
       busy = true; draw();
@@ -396,7 +419,10 @@
       if (!row) return;
       e.preventDefault();
       if (!selected.has(row.key)) select(row.key);
-      DT.menu.show([{ label: "预览", icon: "pi-eye", run: () => preview(row.k, row.it) }], e.clientX, e.clientY);
+      const rows=choices();
+      const allowed=row.k!=="video"&&rows.every(r=>r.k===row.k);
+      DT.menu.show([{ label:"预览",icon:"pi-eye",run:()=>preview(row.k,row.it) },"-",
+        {label:"从本剧素材库移除",danger:true,disabled:!allowed,reason:"请选择同类图片或音频，视频由投放池或裁切池管理",run:()=>remove(rows)}], e.clientX, e.clientY);
     });
     root.addEventListener("submit", (e) => {
       if (!e.target.matches(".rm-form")) return;
@@ -430,13 +456,12 @@
     root.addEventListener("click", keep); root.addEventListener("input", keep); root.addEventListener("change", keep);
   }
 
-  DT.reference = { open, preview, manage, summary };
+  DT.reference = { libraryActions, open, preview, manage, summary };
 })();
 
-// Cross-project picker. Selection keys include the source project, never the visible row number.
+// Record recent assets within one series, project and media type.
 (() => {
   const DT=window.DT, {h,esc}=DT.u;
-  const memory=new Map(),activeBatches=new WeakSet();
   const key=(...parts)=>JSON.stringify(parts);
   const recentKey=(s,k)=>"dt.recentAssets."+key(s.id,s.refProject||s.project,k);
   function recent(s,k) {
@@ -447,183 +472,5 @@
     if (!s||!id) return;
     try { localStorage.setItem(recentKey(s,k),JSON.stringify([id,...recent(s,k).filter(x=>x!==id)].slice(0,60))); } catch {}
   }
-  function mount({body,s,g,kind,current,add,refresh}) {
-    const scope=key(s.id,current,kind);
-    const state=memory.get(scope)||{mode:"all",project:"",term:"",scroll:0};
-    memory.set(scope,state);
-    if(memory.size>60)memory.delete(memory.keys().next().value);
-    const right=body.querySelector(".cd-right");
-    const open=h('<button class="btn sm find-open"><i class="pi pi-search"></i>跨库检索</button>');
-    right.querySelector(".cd-project").insertBefore(open,right.querySelector('[data-cd="manage"]'));
-    const panel=h(`<section hidden class="asset-find" aria-label="跨库检索">
-      <header><b>跨库检索</b><button class="btn sm is-ghost" data-exit>返回素材库</button></header>
-      <div class="af-tabs"><button data-mode="local">本剧</button><button data-mode="recent">最近使用</button><button data-mode="all">全部项目</button>
-      <button class="icon-btn sm" data-reload aria-label="刷新项目"><i class="pi pi-refresh"></i></button></div>
-      <div class="af-search"><input type="search" class="field" placeholder="搜索名称、用途、备注或项目" aria-label="跨库搜索"><select class="field" aria-label="筛选项目"></select></div>
-      <div class="af-summary"><span role="status"></span><button data-page>选中当前结果</button></div>
-      <div class="af-grid"></div><div class="af-report" role="status" hidden></div>
-      <footer><button data-clear>清空选择</button><button class="btn is-primary" data-add-batch>加入候场</button></footer>
-    </section>`);
-    body.append(panel);
-    const q=sel=>panel.querySelector(sel), input=q("input"),select=q("select"),grid=q(".af-grid"),report=q(".af-report");
-    const selected=new Map(),sources=new Map(),failed=new Set();
-    let version=0,closed=false,busy=false,loading=false,visible=[],indexError=false;
-    const valid=()=>!closed&&body.isConnected&&DT.model.series()===s&&(!DT.live||DT.data.libraryProject===current)&&DT.model.seg(s,s.ui.seg)===g;
-    const local=()=>DT.data.library[kind];
-    const message=t=>{report.hidden=!t;report.textContent=t};
-    function remember(){if(!loading&&!panel.hidden&&grid.clientHeight)state.scroll=grid.scrollTop}
-    grid.addEventListener("scroll",remember);
-    function options(){
-      const names=[current,...sources.keys()].filter(n=>n===current?local().some(x=>!x.orphan):sources.get(n).length);
-      if(!loading&&!names.includes(state.project))state.project="";
-      select.innerHTML='<option value="">全部项目</option>'+names.map(n=>`<option value="${esc(n)}">${esc(n)}</option>`).join("");
-      select.value=state.project;
-      select.hidden=state.mode!=="all";
-    }
-    const available=it=>DT.model.availableRef(kind,it);
-    function update(){
-      const n=selected.size;
-      q("[data-clear]").disabled=busy||!n;
-      const submit=q("[data-add-batch]");
-      submit.disabled=loading||busy||!n;
-      if(!busy)submit.textContent=n?"加入候场 · "+n:"加入候场";
-      q("[data-page]").disabled=busy||loading||!visible.some(x=>!x.blocked&&!selected.has(x.key));
-      q(".af-summary span").textContent=`${visible.length} 项 · 已选 ${n}`+(loading?" · 正在读取…":failed.size||indexError?" · 部分项目读取失败，请刷新":"");
-      for(const el of grid.querySelectorAll("[data-pick]")){
-        el.setAttribute("aria-pressed",String(selected.has(visible[+el.dataset.pick].key)));
-      }
-    }
-    function draw(){
-      if(panel.hidden)return;
-      options();
-      panel.querySelectorAll("[data-mode]").forEach(b=>b.setAttribute("aria-pressed",String(state.mode===b.dataset.mode)));
-      const used=new Set(DT.model.bench(s)[kind].map(x=>x.id));
-      const recentIds=recent(s,kind);
-      const byId=new Map(local().map(i=>[i.id,i]));
-      const locals=state.mode==="recent"?recentIds.map(id=>byId.get(id)).filter(Boolean):local().filter(it=>!it.orphan);
-      const groups=[[current,locals],...(state.mode==="all"?sources:[])];
-      const words=state.term.trim().toLowerCase().split(/\s+/);
-      visible=[];
-      for(const [project,items] of groups){
-        if(state.mode==="all"&&state.project&&project!==state.project)continue;
-        for(const it of items){
-          const str=[project,it.name,it.note,it.purpose,it.source].join(" ").toLowerCase();
-          if(!words.every(w=>str.includes(w)))continue;
-          const adopted=project===current||kind==="video"?it:DT.sync.collectedItem(kind,it,project);
-          const blocked=used.has(adopted?.id)?"已在候场":!available(it)?"不可用":"";
-          const id=key(project,it.id);
-          if(blocked)selected.delete(id);
-          visible.push({key:id,project,it,blocked});
-        }
-      }
-      const top=state.scroll;
-      grid.innerHTML=visible.map(({project,it,blocked},i)=>{
-        const src=kind==="image"?it.src:it.poster;
-        const media=src?`<img loading="lazy" decoding="async" draggable="false" src="${esc(src)}" alt="">`:`<i class="pi ${kind==="audio"?"pi-volume-up":"pi-video"}"></i>`;
-        return `<div class="af-card"><button data-pick="${i}" ${blocked?"disabled":""} title="${esc(it.name)}">
-          <span class="af-art">${media}<span class="af-mark"><i class="pi pi-check"></i></span>${blocked?`<small>${blocked}</small>`:""}</span>
-          <b>${esc(it.name)}</b><span class="af-meta"><span class="lib-purpose">${esc(it.purpose||"未设置")}</span><span class="af-source" title="${esc(project===current?"本剧":project)}">${esc(project===current?"本剧":project)}</span></span></button>
-          <button class="icon-btn sm af-view" aria-label="预览 ${esc(it.name)}" data-view="${i}" ${available(it)?"":"disabled"}><i class="pi pi-eye"></i></button></div>`;
-      }).join("")||`<div class="af-empty">${loading?"正在查找素材…":state.mode==="recent"&&!recentIds.length?"加入出场或候场后，素材会显示在这里":state.term?"没有匹配项，请调整关键词或项目":"暂无可用素材"}</div>`;
-      grid.scrollTop=top;update();
-    }
-    async function reload(){
-      if(busy)return;
-      const token=++version;
-      failed.clear();sources.clear();indexError=false;loading=true;message("");draw();
-      try {
-        const index=DT.live?await DT.sync.loadReferenceProjects():Object.keys(DT.demoProjects||{}).map(name=>({name,[kind]:DT.demoProjects[name][kind]?.length}));
-        const pending=index.filter(x=>x.name!==current&&x[kind]>0).map(x=>x.name);
-        const data=new Map();
-        let cursor=0;
-        async function worker(){
-          while(token===version&&valid()&&cursor<pending.length){
-            const name=pending[cursor++];
-            try {
-              const rows=DT.live?await DT.sync.readKind(name,kind):DT.demoProjects[name][kind];
-              if(rows.length)data.set(name,rows);
-            }catch{if(token===version)failed.add(name)}
-          }
-        }
-        await Promise.all([worker(),worker(),worker()]);
-        if(token!==version||!valid())return;
-        for(const name of pending)if(data.has(name))sources.set(name,data.get(name));
-        for(const [k,x] of selected){
-          const it=(x.project===current?local():sources.get(x.project)||[]).find(y=>y.id===x.it.id);
-          if(it&&available(it))x.it=it;else selected.delete(k);
-        }
-      }catch{if(token===version)indexError=true}
-      finally{if(token===version&&valid()){loading=false;draw()}}
-    }
-    grid.addEventListener("error",e=>{
-      if(!e.target.matches("img")||e.target.src.startsWith("data:"))return;
-      const el=document.createElement("small");
-      el.textContent="预览失败";el.className="af-error";
-      e.target.replaceWith(el);
-    },true);
-    function toggle(on){
-      if(busy)return;
-      if(!on){remember();version++;loading=false}
-      right.hidden=on;panel.hidden=!on;
-      if(on){input.value=state.term;input.focus({preventScroll:true});reload()}else open.focus();
-    }
-    open.onclick=()=>toggle(true);
-    input.oninput=()=>{state.term=input.value;state.scroll=0;draw()};
-    input.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();e.stopPropagation()}};
-    select.onchange=()=>{state.project=select.value;state.scroll=0;draw()};
-    function lock(v){
-      busy=v;panel.querySelectorAll("input,select,button:not([data-pick],[data-view])").forEach(el=>el.disabled=v);
-      grid.inert=v;update();
-    }
-    async function batch(){
-      if(!valid()||busy||!selected.size||loading)return;
-      if(activeBatches.has(s))return message("请等待上一次加入完成");
-      activeBatches.add(s);lock(true);message("");
-      let count=0,done=0; const total=selected.size;
-      try{
-        for(const [k,x] of [...selected]){
-          if(!valid())break;
-          q("[data-add-batch]").textContent=`加入中 ${++done}/${total}`;
-          try{
-            let it=x.it;
-            if(x.project!==current&&kind!=="video"&&DT.live)it=await DT.sync.collectItem(kind,it,x.project);
-            if(!valid())break;
-            if(!available(it))continue;
-            if(!local().some(z=>z.id===it.id)){
-              if(x.project===current)continue;
-              local().push({...it,source:x.project,orphan:DT.live&&kind==="video"});
-            }
-            if(!DT.model.bench(s)[kind].some(z=>z.id===it.id)){
-              add(it.id,!count);count++;
-              record(s,kind,it.id);
-            }
-            selected.delete(k);
-          }catch{ /* retain failed rows for retry */ }
-        }
-      }finally{
-        activeBatches.delete(s);
-        if(valid()){
-          lock(false);
-          if(count)refresh();
-          draw();message(`已加入候场 ${count} 项`+(selected.size?`，${selected.size} 项未成功，保留选择可重试`:"，本段出场不变"));
-        } else if(!closed&&body.isConnected){lock(false);selected.clear();toggle(false);DT.toast("项目已切换，已停止加入候场")}
-      }
-    }
-    panel.onclick=e=>{
-      const b=e.target.closest("button");if(!b||busy)return;
-      e.stopPropagation();
-      const a=b.dataset;
-      if(a.exit!==undefined)return toggle(false);
-      if(a.reload!==undefined)return reload();
-      if(a.mode){state.mode=a.mode;state.scroll=0;draw();return}
-      if(a.view!==undefined)return DT.reference.preview(kind,visible[+a.view].it);
-      if(a.addBatch!==undefined)return batch();
-      if(a.clear!==undefined)selected.clear();
-      if(a.page!==undefined)for(const x of visible)if(!x.blocked)selected.set(x.key,x);
-      if(a.pick!==undefined){const x=visible[+a.pick];if(selected.has(x.key))selected.delete(x.key);else selected.set(x.key,x)}
-      message("");update();
-    };
-    return {refresh(){if(!panel.hidden&&!busy)draw()},dispose(){remember();closed=true;version++}};
-  }
-  DT.assetFind={mount,record};
+  DT.assetFind={recent,record};
 })();

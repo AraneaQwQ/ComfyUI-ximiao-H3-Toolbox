@@ -20,7 +20,11 @@
     return n;
   }
 
-  const fab = el("button", { type: "button", class: "h3r-fab", title: "切换离线使用 / 在线访问" }, '<span class="h3r-dot"></span><span id="h3rFabText">离线使用</span>');
+  const fab = el("button", { type:"button", class:"btn is-ghost sm h3r-status", "aria-haspopup":"dialog" },
+    '<span class="h3r-dot" aria-hidden="true"></span><span class="h3r-label"></span><i class="pi pi-globe" aria-hidden="true"></i>');
+  DT.mountRemote = root => {
+    if (root && !root.hidden) root.querySelector(".tb-r .tb-sep, .sh-tools [data-act=new]")?.before(fab);
+  };
   const mask = el("div", { class: "h3r-mask", hidden: "" });
   const card = el("div", { class: "h3r-card" });
   mask.appendChild(card);
@@ -29,17 +33,12 @@
   fab.addEventListener("click", () => { mask.hidden = false; render(); });
 
   function updateFab() {
-    fab.classList.remove("is-on", "is-wait");
-    const txt = document.getElementById("h3rFabText");
-    if (!state.enabled) {
-      if (txt) txt.textContent = "离线使用";
-    } else if (state.connected) {
-      fab.classList.add("is-on");
-      if (txt) txt.textContent = "在线访问 · 已连接";
-    } else {
-      fab.classList.add("is-wait");
-      if (txt) txt.textContent = "在线访问 · 连接中";
-    }
+    const label = !state.enabled ? "离线" : state.connected ? "在线" : "连接中";
+    fab.classList.toggle("is-on", state.enabled && state.connected);
+    fab.classList.toggle("is-wait", state.enabled && !state.connected);
+    fab.querySelector(".h3r-label").textContent = label;
+    fab.dataset.tip = "远程访问 · " + (state.enabled ? label : "离线，仅本机使用");
+    fab.setAttribute("aria-label", fab.dataset.tip);
   }
 
   async function refresh() {
@@ -120,7 +119,8 @@
   }
 
   document.addEventListener("DOMContentLoaded", () => {
-    document.body.appendChild(fab);
+    updateFab();
+    DT.mountRemote(document.querySelector("#desk:not([hidden]), #shelf:not([hidden])"));
     document.body.appendChild(mask);
     refresh();
     setInterval(() => { if (!busy && (state.enabled || !mask.hidden)) refresh(); }, 5000);

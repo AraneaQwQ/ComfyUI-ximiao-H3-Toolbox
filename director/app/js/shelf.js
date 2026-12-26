@@ -61,6 +61,7 @@
         ${DT.data.shelfError ? `<div class="notice is-bad"><i class="pi pi-exclamation-triangle"></i><div><b>读不到剧集</b><p>${esc(DT.data.shelfError)}</p></div><button class="btn sm" data-act="reload">重试</button></div>` : ""}
         ${st.source === "workflows" ? workflowsHtml() : items.length ? (st.view === "grid" ? gridHtml(items) : listHtml(items)) : emptyHtml()}
       </main>`;
+    DT.mountRemote?.(root);
     root.style.setProperty("--card", `${st.size}px`);
   }
 

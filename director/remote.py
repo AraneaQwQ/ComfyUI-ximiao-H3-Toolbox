@@ -17,7 +17,7 @@ RULES = {
     "GET": (r"/(?:models/loras|view|amiaomiao_h3/(?:clip_bin/projects|lvm/(?:projects|ref_presets|segments|uploads|image_thumbnail)))",
             BASE + r"/(?:app(?:/[\w./-]*)?|poster|boards(?:/[\w-]+(?:/cards/[\w.-]+)?)?|templates(?:/[^/]+)?|base-models|jobs|runner)"),
     "PUT": (BASE + r"/boards/[\w-]+",),
-    "POST": (BASE + r"/(?:reference-change|reference-impact|clip-import|boards(?:/[\w-]+/(?:line|delete|export|cards/[\w.-]+/delete))?|jobs(?:/clear|/cancel-batch|/[\w-]+/(?:cancel|retry|release|recheck))?|runner)",
+    "POST": (BASE + r"/(?:reference-change|reference-impact|reference-duplicates|clip-import|boards(?:/[\w-]+/(?:line|delete|export|cards/[\w.-]+/delete))?|jobs(?:/clear|/cancel-batch|/[\w-]+/(?:cancel|retry|release|recheck))?|runner)",
              r"/(?:upload/image|amiaomiao_h3/lvm/(?:ref_presets(?:/match)?|uploads/import|(?:segments|uploads)/rename))"),
 }
 

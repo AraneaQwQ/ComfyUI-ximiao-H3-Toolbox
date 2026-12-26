@@ -218,6 +218,13 @@ def register_director_routes():
         data = await body(request)
         return ok(await asyncio.to_thread(change, data, store.root, ref_presets, **reference_sources()))
 
+    @routes.post(base + "/reference-duplicates")
+    @guarded
+    async def reference_duplicates(request):
+        from .recovery import duplicates
+        from ..long_video.comfyui import ref_presets
+        return ok(await asyncio.to_thread(duplicates, await body(request), store.root, ref_presets))
+
     @routes.post(base + "/reference-impact")
     @guarded
     async def reference_impact(request):
@@ -445,6 +452,12 @@ def register_director_routes():
             for flag in ("preview", "redo"):
                 if flag in data and not isinstance(data[flag], bool):
                     raise StoreError(f"{flag} 必须是布尔值。")
+            if data.get("action") == "refine":
+                if data.get("redo"):
+                    raise StoreError("补精修不能重新生成草稿。")
+                return ok(await asyncio.to_thread(
+                    runner().refine_chain, data.get("board"), shots, data.get("clip_id"),
+                    data.get("preview", False), data.get("revision"), data.get("expected"), data.get("seed")))
             return ok(await asyncio.to_thread(lambda: runner().batch(data.get("board"), shots, data.get("action"),
                                                                      data.get("redo", False), data.get("preview", False),
                                                                      data.get("revision"))))

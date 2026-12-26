@@ -232,6 +232,9 @@ def apply_global_rules(shot, rules):
     rule = rules.get("duration")
     if not rule:
         return
+    if "duration_override" in shot:
+        shot.update(seconds=shot["duration_override"], follow_reference=False)
+        return
     kind, index = rule["kind"], rule["slot"] - 1
     shot.update(seconds=rule["seconds"], follow_reference=False)
     if kind == "fixed":

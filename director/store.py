@@ -257,6 +257,11 @@ def normalize_board(raw: Any) -> Dict[str, Any]:
                 "prompt": _text(row.get("prompt"), MAX_TEXT), "note": _text(row.get("note"), 2000),
                 "after": str(row.get("after") or "") or None, "take": str(row.get("take") or "") or None,
                 **_settings(row, f"第 {index + 1} 段的", performance=("keep_video_refs",))}
+        if "duration_override" in row:
+            value = row["duration_override"]
+            if type(value) not in (int, float) or not 0.2 <= value <= 150:
+                raise StoreError(f"第 {index + 1} 段的单独时长无效。")
+            shot["duration_override"] = value
         if row.get("lang"):
             shot["lang"] = _text(row["lang"], 20)
         if "scenes" not in raw or shot["scene"] not in scenes:

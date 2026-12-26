@@ -289,6 +289,93 @@ class Runner:
             jobs = self._deliver(board)
             return {"board": board, "jobs": jobs}
 
+    def refine_chain(self, board_id, shot_ids, clip_id=None, preview=False, revision=None,
+                     expected=None, seed=None):
+        """Plan only existing drafts. Recompute the confirmed route under the scheduler lock."""
+        if isinstance(seed, str) and seed.isascii() and seed.isdigit() and len(seed) <= 20:
+            seed = int(seed)
+        if seed is not None and type(seed) is not int:
+            raise StoreError("精修种子必须是整数。")
+        if not shot_ids or (clip_id is not None and (len(shot_ids) != 1 or not isinstance(clip_id, str))):
+            raise StoreError("请选择需要精修的段落或草稿。")
+        with self._lock:
+            board = self.store.load_board(board_id)
+            self._check_revision(board, revision)
+            shots = {s["id"]: s for s in board["shots"]}
+            wanted = set(shot_ids)
+            if not wanted <= shots.keys():
+                raise StoreError("段落已变化，请重新选择。")
+            targets = {sid: s.get("take") for sid, s in shots.items()}
+            if clip_id is not None:
+                targets[shot_ids[0]] = clip_id
+            if clip_id is not None and board["cards"].get(clip_id, {}).get("shot") != shot_ids[0]:
+                raise StoreError("请选择当前段落中的一张卡精修。")
+            clips = self._clips(board, targets.values())
+            active = {}
+            for job in self.jobs:
+                if job["board"] == board_id and job["state"] in PENDING:
+                    active.setdefault(job["shot"], []).append(job)
+            plan, skipped, selected = [], [], set()
+
+            def trace(sid):
+                path, seen = [], set()
+                while sid and sid not in selected:
+                    if sid in seen or sid not in shots:
+                        return [], "接续关系异常"
+                    seen.add(sid)
+                    cid = targets[sid]
+                    card = board["cards"].get(cid, {})
+                    meta = clips.get(cid)
+                    if not cid or not meta or card.get("shot") != sid:
+                        return [], "没有可用草稿" if not path else "上游没有可用正片"
+                    if sid in active:
+                        jobs = active[sid]
+                        j = jobs[0]
+                        if (path and len(jobs) == 1 and j["state"] != "unconfirmed"
+                                and j["action"] == "refine" and j.get("refine_take") == cid
+                                and j.get("refine_revision") == meta.get("stage_revision")):
+                            break
+                        return [], "已在队列" if not path else "上游任务与所需精修版本不匹配"
+                    if meta.get("clip_stage") != "draft":
+                        if path and meta.get("clip_stage") == "dual":
+                            break
+                        return [], "已有精修或单采" if not path else "上游缺少可用精修"
+                    if card.get("imported") or not meta.get("stage_revision"):
+                        return [], "上游草稿不可精修" if path else "导入或失效草稿"
+                    parent = shots[sid].get("after")
+                    source = targets.get(parent)
+                    if (parent and not source) or card.get("parent") != source or meta.get("parent_clip_id") != source:
+                        return [], "草稿与当前接续路线不一致"
+                    path.append(dict(shot=sid, action="refine", clip=cid, source=source,
+                                     revision=meta["stage_revision"], parent=parent))
+                    sid = parent
+                return path, None
+
+            for sid in shots:
+                if sid not in wanted or sid in selected:
+                    continue
+                path, reason = trace(sid)
+                if reason:
+                    skipped.append(dict(shot=sid, reason=reason))
+                else:
+                    plan.extend(reversed(path))
+                    selected.update(x["shot"] for x in path)
+            jobs = []
+            if not preview:
+                if not plan or plan != expected:
+                    raise StoreError("草稿或排队范围已变化，请重新确认精修。")
+                entries = [(shots[x["shot"]], "refine") for x in plan]
+                jobs = self._make_jobs(board, entries, None, targets)
+                for job, item in zip(jobs, plan):
+                    if job.get("refine_revision") != item["revision"]:
+                        raise StoreError("草稿已变化，请重新确认。")
+                    job["refine_parent"] = item["source"]
+                    job["refine_cover"] = shots[job["shot"]].get("take")
+                    if seed is not None and job["shot"] == shot_ids[0]:
+                        job["seed"] = resolve_seed(shots[job["shot"]], seed)
+                self._persist_jobs(jobs)
+            return dict(plan=plan, skipped=skipped, jobs=jobs)
+
     def batch(self, board_id, shot_ids, action, redo=False, preview=False, revision=None):
         if action not in ("draft", "full"):
             raise StoreError("全部生成请选择草稿或直接出精修。")
@@ -628,6 +715,14 @@ class Runner:
             if job["action"] == "refine":
                 draft = clips.get(job.get("refine_take") or shot.get("take"), {})
                 upstream = draft.get("parent_clip_id")
+                if "refine_parent" in job:
+                    actual = find_shot(current, job["shot"])
+                    if (draft.get("clip_stage") != "draft" or upstream != job["refine_parent"]
+                            or actual.get("after") != shot.get("after")
+                            or actual.get("take") != job["refine_cover"]
+                            or (upstream and (find_shot(current, shot["after"]).get("take") != upstream
+                                or clips.get(upstream, {}).get("clip_stage") != "dual"))):
+                        raise StoreError("精修草稿或上游正片已变化，请重新核对接续路线。")
                 if upstream and upstream not in clips:
                     clips = {**clips, **self._clips(board, [upstream])}
             if job.get("refine_revision") and clips.get(job["refine_take"], {}).get("stage_revision") != job["refine_revision"]:

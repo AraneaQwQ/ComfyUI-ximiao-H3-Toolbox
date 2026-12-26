@@ -183,10 +183,10 @@
   }
   function durationChip(s,g) {
     const d=M.duration(s,g), rule=s.rules?.duration;
-    const icon=rule ? (rule.kind==="fixed"?"lock":"link") : "clock";
-    const title=rule ? "全剧时长覆盖 · 点击修改剧集设置" : "修改本段时长";
+    const icon=rule && g.localSeconds==null ? "link" : "clock";
+    const title=rule && g.localSeconds==null ? "跟随全剧 · 点击单独调整" : "修改本段时长";
     const value=d.pending ? "" : `${+d.seconds.toFixed(2)} 秒 · ${M.align17(d.seconds*24)} 帧`;
-    return `<button class="chip${rule||g.seconds!==s.defaults.seconds?" is-over":""}" data-chip="dur" data-tip="${title}"><i class="pi pi-${icon}"></i>${d.label?d.label+" · ":""}${value||"检查素材"}</button>`;
+    return `<button class="chip${(rule?g.localSeconds!=null:g.seconds!==s.defaults.seconds)?" is-over":""}" data-chip="dur" data-tip="${title}"><i class="pi pi-${icon}"></i>${d.label?d.label+" · ":""}${value||"检查素材"}</button>`;
   }
   function updateDuration() {
     const s=S(),g=G();
@@ -194,7 +194,7 @@
     const repaint=()=>$("#editor [data-chip=dur]")?.replaceWith(h(durationChip(s,g)));
     repaint();
     const rule=s.rules.duration;
-    if(rule.kind!=="audio"||!DT.live)return;
+    if(g.localSeconds!=null||rule.kind!=="audio"||!DT.live)return;
     const id=g.refs.audio[rule.slot-1]?.id;
     const it=DT.data.library.audio.find(x=>x.id===id);
     if(it&&!it.dur)DT.sync.audioDuration(it).then(seconds=>{
@@ -498,7 +498,8 @@
       const card = group?.querySelector(".cg-items")?._castWidth;
       const audioGrid = grid.querySelector(".bench-tile.is-audio");
     const minCard=matchMedia("(pointer: coarse)").matches?144:110;
-      const goal = audioGrid ? Math.max(140,Math.round((card||210)*.75)) : card ? Math.max(minCard, Math.round(card * .7)) : Math.max(minCard, Math.round(95 * castZoom / 100));
+      const center=grid.closest(".castwb");
+      const goal = center ? Math.round((audioGrid?158:120)*Number(center.style.getPropertyValue("--center-stage")||1)) : audioGrid ? Math.max(140,Math.round((card||210)*.75)) : card ? Math.max(minCard, Math.round(card * .7)) : Math.max(minCard, Math.round(95 * castZoom / 100));
       const gap = parseFloat(getComputedStyle(grid).columnGap) || 0;
       const fit = Math.max(1, Math.floor((grid.clientWidth + gap) / ((audioGrid?132:minCard) + gap)));
       const columns = Math.min(fit, Math.max(1, Math.round((grid.clientWidth + gap) / (goal + gap))));
@@ -1859,41 +1860,64 @@
   }
   function durPop(anchor) {
     const s = S(), g = G(), v = g.refs.video[0], it = v && DT.data.library.video.find((x) => x.id === v.id);
+    const rule=s.rules?.duration;
+    const value=()=>M.duration(s,g).seconds;
+    const follows=()=>!rule && g.follow;
+    const source=rule && (rule.kind==="fixed"?rule.seconds+" 秒":(rule.kind==="video"?"Video ":"Audio ")+rule.slot);
+    function reset(){
+      if(!rule)return setSec(s.defaults.seconds);
+      if(g.localSeconds==null)return;
+      touch("恢复跟随全剧时长");
+      delete g.localSeconds;
+      DT.pop.close();render();changed();
+    }
     const body = h(`<div class="pop-body form-pop nr-pop"><div class="pop-title">时长</div>
       <div class="seg"><button data-limit="15">标准 · 15 秒</button><button data-limit="30">扩展 · 30 秒</button></div>
       <div class="stepper"><button class="icon-btn sm" data-d="-0.5" data-tip="减少 0.5 秒"><i class="pi pi-minus"></i></button>
-        <input class="field" type="number" min="1" max="30" step="0.5" value="${g.seconds}" aria-label="秒"><span class="t3">秒</span>
+        <input class="field" type="number" min="1" max="30" step="0.5" value="${value()}" aria-label="秒"><span class="t3">秒</span>
         <button class="icon-btn sm" data-d="0.5" data-tip="增加 0.5 秒"><i class="pi pi-plus"></i></button></div>
       <div class="nr"></div><p class="t3 frames"></p><p class="nr-note t3" hidden></p>
-      <label class="switch${it ? "" : " is-disabled"}" ${it ? "" : 'data-tip="这一段还没有参考视频"'}><input type="checkbox" ${g.follow ? "checked" : ""} ${it ? "" : "disabled"}><i></i>跟随 Video 1${it && it.dur ? `（${durText(it.dur)}）` : ""}</label>
-      <button class="btn is-ghost sm" data-d="reset">恢复默认（${s.defaults.seconds} 秒）</button></div>`);
+      ${rule?`<div class="t3" data-duration-info></div>
+      <button class="btn is-ghost sm" data-d="reset">恢复跟随全剧（${source}）</button>`:`
+      <label class="switch${it ? "" : " is-disabled"}" ${it ? "" : 'data-tip="这一段还没有参考视频"'}><input type="checkbox" ${follows() ? "checked" : ""} ${it ? "" : "disabled"}><i></i>跟随 Video 1${it && it.dur ? `（${durText(it.dur)}）` : ""}</label>
+      <button class="btn is-ghost sm" data-d="reset">恢复默认（${s.defaults.seconds} 秒）</button>`}</div>`);
     const inp = body.querySelector("input[type=number]"), sw = body.querySelector("input[type=checkbox]");
     const rail=body.querySelector(".nr"), warning=body.querySelector(".nr-note");
     const key="dt.duration.limit";
     let limit=15;
     try { if(localStorage.getItem(key)==="30") limit=30; } catch {}
-    if(g.seconds>15) limit=30;
+    if(value()>15) limit=30;
     const preview=v=>{
       body.querySelector(".frames").textContent=`${M.align17(v*24)} 帧 · 按 17n+5 对齐`;
       warning.hidden=v<=15;
       warning.textContent="超过 15 秒，生成耗时和显存需求可能增加。";
     };
     function update(){
-      inp.disabled=!!g.follow;
+      if(rule){
+        const local=g.localSeconds!=null;
+        body.querySelector("[data-duration-info]").textContent=local?"本段单独设置":"跟随全剧 · "+source+"，调整后仅本段生效";
+        body.querySelector("[data-d=reset]").hidden=!local;
+      }
+      inp.disabled=!!follows();
       inp.max=limit;
       body.querySelectorAll("[data-limit]").forEach(b=>b.setAttribute("aria-pressed",+b.dataset.limit===limit));
-      body.querySelectorAll("[data-d]").forEach(b=>b.disabled=!!g.follow);
-      numericRail(rail,inp,{max:limit,value:g.seconds,base:s.defaults.seconds,preview,commit:setSec,reset:()=>setSec(s.defaults.seconds)});
+      body.querySelectorAll("[data-d]").forEach(b=>b.disabled=!!follows());
+      numericRail(rail,inp,{max:limit,value:value(),base:s.defaults.seconds,preview,commit:setSec,reset});
     }
     function setSec(v){
-      if(g.follow)return;
+      if(follows())return;
       if(!Number.isFinite(v)||v<1||v>limit){
         if(v>15&&v<=30&&limit===15&&window.confirm("该时长超过 15 秒，切换到扩展范围？")) limit=30;
         else {DT.toast(`请输入 1～${limit} 秒`);update();return;}
       }
       const focus=rail.contains(document.activeElement);
       const next=Math.round(v*2)/2;
-      if(next!==g.seconds){touch("修改时长");g.seconds=next;render();changed();}
+      if(next!==value() || (rule && g.localSeconds==null)){
+        touch("修改时长");
+        if(rule)g.localSeconds=next;
+        else g.seconds=next;
+        render();changed();
+      }
       update();
       if(focus)rail.querySelector("input").focus({preventScroll:true});
     }
@@ -1902,24 +1926,25 @@
       if(!b)return;
       if(b.dataset.limit){
         const next=+b.dataset.limit;
-        if(next===15&&g.seconds>15){
-          if(g.follow){DT.toast("请先关闭跟随视频时长");return;}
+        if(next===15&&value()>15){
+          if(follows()){DT.toast("请先关闭跟随视频时长");return;}
           if(!window.confirm("切回标准范围会将本段缩短到 15 秒，确认继续？"))return;
         }
         limit=next;
         try {localStorage.setItem(key,String(limit));} catch {}
-        if(g.seconds>limit)setSec(limit);else update();
-      }else setSec(b.dataset.d==="reset"?s.defaults.seconds:clamp(g.seconds+Number(b.dataset.d),1,limit));
+        if(value()>limit)setSec(limit);else update();
+      }else if(b.dataset.d==="reset")reset();
+      else setSec(clamp(value()+Number(b.dataset.d),1,limit));
     });
     inp.onchange=()=>setSec(inp.valueAsNumber);
-    sw.onchange=()=>{
+    if(sw)sw.onchange=()=>{
       if(sw.checked&&it?.dur>30){sw.checked=false;DT.toast("参考视频超过 30 秒，无法直接跟随");return;}
       if(sw.checked&&it?.dur>limit){
         if(!window.confirm("参考视频超过 15 秒，切换到扩展范围并跟随？")){sw.checked=false;return;}
         limit=30;
       }
       touch("跟随视频时长");g.follow=sw.checked;
-      if(g.follow&&it?.dur)g.seconds=clamp(Math.round(it.dur*2)/2,1,30);
+      if(follows()&&it?.dur)g.seconds=clamp(Math.round(it.dur*2)/2,1,30);
       update();render();changed();
     };
     update();
@@ -1996,12 +2021,15 @@
       const rule=s.rules?.duration;
       const toggle=(key,label,disabled=false)=>`<label class="switch"><input type="checkbox" ${disabled?"disabled":""} data-rule="${key}" aria-label="${label}全局覆盖" ${s.rules?.[key]?"checked":""}><i></i>全局覆盖</label>`;
       const kind=rule?.kind||"fixed";
+      const segments=!g&&rule?M.segments(s):[];
+      const count=segments.filter(x=>x.localSeconds!=null).length;
       const timing=`<div class="b3-top"><b>时长</b>${toggle("duration","时长")}</div>
         ${rule?`<div class="b3-top"><select class="field" aria-label="时长来源" data-source-rule>
           ${[["fixed","固定时长"],["video","跟随视频"],["audio","跟随音频"]].map(([k,n])=>`<option value="${k}" ${kind===k?"selected":""}>${n}</option>`).join("")}</select>
           ${kind==="fixed"?"":`<select class="field" aria-label="跟随对象" data-slot-rule>${[1,2,3].map(i=>`<option value="${i}" ${rule.slot===i?"selected":""}>${kind==="video"?"Video":"Audio"} ${i}</option>`).join("")}</select>`}</div>`:""}
         ${row("seconds",v.seconds)}
-        <div class="t3">${rule?(kind==="fixed"?"所有段落统一使用此时长。":"按每段出场顺序跟随，缺少对应素材时使用备用时长。音频按裁切范围计算。"):"未开启覆盖时，这里设置新建独立段的默认时长。"}</div>
+        <div class="t3">${rule?(kind==="fixed"?"在段落中调整时长，可单独设置该段。":"按每段出场顺序跟随，缺少对应素材时使用备用时长。音频按裁切范围计算。"):"未开启覆盖时，这里设置新建独立段的默认时长。"}</div>
+        ${count?`<div class="b3-top"><span class="t3">${segments.length-count} 段跟随全剧 · ${count} 段单独设置</span><button type="button" class="btn is-ghost sm" data-reset-duration>全部恢复跟随</button></div>`:""}
         <div class="b3-top"><b>画面参数</b>${toggle("picture","画面")}</div>`;
       root.innerHTML=`${g?"":timing}<div class="b3-top"><b>画幅</b><div class="seg" aria-label="方向">${["横","竖"].map(o=>`<button type="button" data-o="${o}" aria-pressed="${!locked&&v.orientation===o}" ${locked?'disabled':''}>${o}屏</button>`).join("")}</div></div>
         <div class="b3-tiles">${[...Object.keys(M.RATIO),"自定义"].map((r,i)=>`<button type="button" data-r="${r}"><span><i></i></span><strong></strong><small>${hints[i]}</small></button>`).join("")}</div>
@@ -2051,6 +2079,14 @@
     root.addEventListener("click",async e=>{
       const b=e.target.closest("button");
       if(!b||b.disabled)return;
+      if(!g&&b.hasAttribute("data-reset-duration")){
+        const local=M.segments(s).filter(x=>x.localSeconds!=null);
+        if(!local.length||!await DT.confirm({title:`让 ${local.length} 段重新跟随全剧时长？`,body:"将清除这些段落单独设置的时长。已生成的视频不受影响。",ok:"恢复跟随"}))return;
+        if(S()!==s||!s.rules?.duration)return;
+        touch("全部恢复跟随全剧时长");
+        local.forEach(x=>delete x.localSeconds);
+        update(true);return;
+      }
       if(g&&b.hasAttribute("data-apply-picture")){
         if(S()!==s||G()!==g||M.seg(s,g.id)!==g){DT.pop.close();return DT.toast("段落已变化，请重新打开画幅设置");}
         const {changes,source}=scopeInfo(current());
@@ -2326,6 +2362,7 @@
     for (const row of nextList) if (!g.refs[kind].some(x=>x.id===row.id)) DT.assetFind?.record(S(),kind,row.id);
     g.refs[kind] = nextList;
     if (opts.addToBench) addToBench(kind, opts.addToBench);
+    for (const id of opts.benchIds || []) addToBench(kind,id);
     if (opts.parked) {
       const local = (g.bench ||= { image: [], audio: [], video: [] });
       local[kind] = [...local[kind].filter((r) => r.id !== opts.parked.id), opts.parked];
@@ -2537,14 +2574,86 @@
   // One workbench for all three kinds (director-cast-workspace.md「素材使用思路」): a kind switch on top swaps
   // per-kind panels in place. Panels are built once and kept, so search, filter and scroll survive switching.
   let castWorkbench = null;
-  // Last other project browsed per series: 「换一个项目…」 opens there instead of starting over.
-  const castBrowse = new Map();
   function castDialog(kind) {
     silence();
     if (castWorkbench?.wrap.isConnected) return castWorkbench.show(kind);
     const s = S(), g = G();
     const shell = h(`<div class="castwb"><div class="castwb-kinds seg" role="tablist" aria-label="素材类型">${Object.entries(KIND).map(([k, K]) => `<button role="tab" data-cwk="${k}"><i class="pi ${K.icon}"></i>${K.name}<span class="castwb-n"></span></button>`).join("")}</div><div class="castwb-panes"></div></div>`);
+    const tabs=shell.querySelector(".castwb-kinds");
+    const bar=h('<div class="center-bar"></div>');
+    tabs.before(bar);
+    bar.append(tabs);
+    const controls=h('<div class="center-scales"></div>');
+    bar.append(controls);
+    for(const [key,label] of [["library","素材库"],["stage","本段"]]){
+      const storage="dt.centerZoom."+key;
+      const {min,max,step,def}=CAST_ZOOM;
+      const zoom=h(`<div class="cast-zoom" data-center-zoom="${key}">
+        <span>${label}</span><span class="cast-scale">
+        <input type="range" min="${min}" max="${max}" step="${step}" aria-label="${label}卡片缩放" data-tip="双击恢复 100%">
+        <span class="cast-ticks" aria-hidden="true">${[50,75,100,125,150,175,200].map(n=>`<i class="${n===def?"is-default":""}"></i>`).join("")}</span></span>
+        <button type="button" class="icon-btn sm cast-zoom-value" aria-label="恢复${label}卡片缩放 100%" data-tip="恢复 100%"></button></div>`);
+      controls.append(zoom);
+      const slider=zoom.querySelector("input"),reset=zoom.querySelector("button");
+      const apply=(value,save)=>{
+        const n=castZoomValid(value)?value:def;
+        slider.value=n;
+        reset.textContent=n+"%";
+        slider.setAttribute("aria-valuetext",reset.textContent);
+        DT.paintRange(slider);
+        shell.style.setProperty("--center-"+key,n/100);
+        if(save&&key==="stage")fitBench(shell);
+        if(save)try{localStorage.setItem(storage,String(n))}catch{}
+      };
+      let saved;
+      try{saved=Number(localStorage.getItem(storage))}catch{}
+      apply(saved,false);
+      slider.oninput=()=>apply(slider.valueAsNumber,true);
+      slider.ondblclick=reset.onclick=()=>apply(def,true);
+    }
     const panes = {}, panesEl = shell.querySelector(".castwb-panes");
+    const toggle=h('<button type="button" class="icon-btn mc-toggle"><i class="pi"></i></button>');
+    bar.prepend(toggle);
+    const shade=h('<div class="mc-shade" hidden></div>');
+    panesEl.append(shade);
+    let folded=false, drawer=false, compact=false;
+    try{folded=localStorage.getItem("dt.centerFolded")==="1"}catch{}
+    function updateNav(){
+      const visible=compact?drawer:!folded;
+      shell.classList.toggle("mc-compact",compact);
+      shell.classList.toggle("mc-folded",!visible);
+      shade.hidden=!drawer;
+      toggle.setAttribute("aria-expanded",String(visible));
+      toggle.dataset.tip=(visible?"收起":"展开")+"项目导航";
+      toggle.setAttribute("aria-label",toggle.dataset.tip);
+      toggle.firstChild.className="pi pi-"+(visible?"angle-double-left":"angle-double-right");
+      panesEl.querySelectorAll(".cd-left,.cd-right").forEach(el=>el.inert=drawer);
+    }
+    function closeDrawer(){
+      if(!drawer)return;
+      drawer=false;updateNav();toggle.focus({preventScroll:true});
+    }
+    toggle.onclick=()=>{
+      if(compact)drawer=!drawer;
+      else{
+        folded=!folded;
+        try{localStorage.setItem("dt.centerFolded",folded?"1":"0")}catch{}
+      }
+      updateNav();
+      if(drawer)panesEl.querySelector(".castdlg:not([hidden]) [aria-pressed=true][data-scope]")?.focus();
+    };
+    shade.onclick=closeDrawer;
+    panesEl.addEventListener("click",e=>{if(e.target.closest("[data-scope]"))closeDrawer()});
+    const escape=e=>{
+      if(drawer&&e.key==="Escape"){e.preventDefault();e.stopImmediatePropagation();closeDrawer()}
+    };
+    window.addEventListener("keydown",escape,true);
+    const observer=new ResizeObserver(()=>{
+      const narrow=panesEl.clientWidth<=760;
+      if(narrow!==compact){drawer=false;compact=narrow;updateNav()}
+      fitBench(shell);
+    });
+    updateNav();
     // A kind with nothing in this segment, its bench or this series' library reads as empty (faded, still clickable).
     const count = () => shell.querySelectorAll("[data-cwk]").forEach((b) => {
       const k = b.dataset.cwk, used = g.refs[k].length;
@@ -2558,7 +2667,7 @@
       shell.querySelectorAll("[data-cwk]").forEach((b) => { const on = b.dataset.cwk === k; b.setAttribute("aria-pressed", on); b.setAttribute("aria-selected", on); });
       if (currentKind !== k) { currentKind = k; panes[k].refresh(); }
       count();
-      panes[k].el.querySelector(".cd-right:not([hidden]) .cd-tools input, .asset-find:not([hidden]) input")?.focus({ preventScroll: true });
+      panes[k].el.querySelector(".cd-right:not([hidden]) .cd-tools input")?.focus({ preventScroll: true });
     };
     shell.addEventListener("click", (e) => { const b = e.target.closest("[data-cwk]"); if (b) show(b.dataset.cwk); });
     shell.addEventListener("keydown", (e) => {
@@ -2567,11 +2676,11 @@
       e.preventDefault(); show(n); shell.querySelector(`[data-cwk="${n}"]`).focus();
     });
     show(kind);
-    const dialog = DT.dialog.open({ resize:"cast",title: "出场", sub: `第 ${M.no(s, g)} 段 · ${g.title || "未命名段落"}`, body: shell, width: 1280, cls: "is-cast", buttons: [{ label: "完成", kind: "primary", default: true }],
-      onClose: () => { castWorkbench = null; Object.values(panes).forEach((p) => p.dispose?.()); } });
+    const dialog = DT.dialog.open({ resize:"cast",title: "素材中心", sub: `第 ${M.no(s, g)} 段 · ${g.title || "未命名段落"}`, body: shell, width: 1280, cls: "is-cast", buttons: [{ label: "完成", kind: "primary", default: true }],
+      onClose: () => { observer.disconnect();window.removeEventListener("keydown",escape,true);castWorkbench = null; Object.values(panes).forEach((p) => p.dispose?.()); } });
 
     // The 候场 first-row cut depends on the shelf width; re-measure when the workbench is resized.
-    new ResizeObserver(() => fitBench(shell)).observe(panesEl);
+    observer.observe(panesEl);
     castWorkbench = { wrap: dialog.el || shell, show, redraw: () => Object.values(panes).forEach((p) => p.refresh()) };
     return castWorkbench;
   }
@@ -2580,26 +2689,36 @@
     // captured when the dialog opened would miss the collected asset (it showed as 已删除).
     const K = KIND[kind], libNow = () => DT.data.library[kind];
     const current = s.refProject || s.project;
-    let project = current, other = [];
-    const pool = () => project === current ? libNow().filter((it) => !it.orphan) : other;
-    const body = h(`<div class="castdlg" data-kind="${kind}"><div class="cd-left"><div class="cd-h"><b>这一段使用</b><span class="t3 cd-count"></span><button type="button" class="btn is-ghost sm" data-jump-bench><i class="pi pi-arrow-down"></i>跳至候场</button></div><div class="cd-rows"></div>
+    let project = current, other = [], scope="local", loading=false, epoch=0;
+    const allProjects = Symbol("all");
+    const raw = it => it.original || it;
+    const source = it => it.originProject ?? project;
+    const originId = it => raw(it).id;
+    const pool = () => {
+      if (scope==="recent") {
+        const byId=new Map(libNow().filter(it=>!it.orphan).map(it=>[it.id,it]));
+        return DT.assetFind.recent(s,kind).map(id=>byId.get(id)).filter(Boolean);
+      }
+      return project === current ? libNow().filter(it=>!it.orphan) : other;
+    };
+    const body = h(`<div class="castdlg" data-kind="${kind}"><nav class="mc-nav" aria-label="素材来源"></nav><div class="cd-left"><div class="cd-h"><b>这一段使用</b><span class="t3 cd-count"></span><button type="button" class="btn is-ghost sm" data-jump-bench><i class="pi pi-arrow-down"></i>跳至候场</button></div><div class="cd-rows"></div>
       <div class="cd-bench-tools cd-tools" hidden>
         <input class="field" type="search" placeholder="搜索剧集候场" aria-label="搜索剧集候场">
         <select class="field" aria-label="候场用途"><option value="">全部用途</option>${PURPOSES[kind].map((p) => `<option>${p}</option>`).join("")}</select>
 
       </div><div class="cd-bench"></div></div>
-      <div class="cd-right"><div class="cd-h cd-project"><b class="cd-lib-title">本剧素材库</b><span class="t3 cd-lib-from"></span>
-        <button class="btn sm is-ghost cd-back" data-cd="back" hidden><i class="pi pi-arrow-left"></i>回到本剧</button>
-        <button class="btn sm" data-cd="manage"><i class="pi pi-folder-open"></i>整理本剧素材</button>
-        <button class="btn sm ref-project-trigger" data-cd="project" aria-label="从其他项目找素材"><i class="pi pi-images"></i><span>从其他项目找…</span><i class="pi pi-angle-right"></i></button></div>
+      <div class="cd-right"><div class="cd-h cd-project">
+        <b class="cd-lib-title"></b><span class="t3 cd-lib-from"></span>
+        <button class="btn sm is-ghost" data-mc="duplicates">查重</button><button class="btn sm is-ghost" data-mc="restore">恢复关联</button>
+        <button class="icon-btn sm" data-mc="folder" data-tip="打开项目素材目录" aria-label="打开项目素材目录"><i class="pi pi-folder-open"></i></button>
+        <button class="icon-btn sm" data-mc="reload" data-tip="刷新素材" aria-label="刷新素材"><i class="pi pi-refresh"></i></button></div>
         <div class="cd-browse-note" hidden><i class="pi pi-info-circle"></i><span></span></div>
         <div class="cd-h cd-tools">
-        <label class="search"><i class="pi pi-search"></i><input class="field" placeholder="搜索${K.name}" autofocus></label>
-        <select class="field cd-filter" aria-label="按用途筛选"><option value="">全部用途</option>${PURPOSES[kind].slice(1).map((p) => `<option>${p}</option>`).join("")}</select>
+        <label class="search"><i class="pi pi-search"></i><input class="field" type="search" placeholder="搜索名称、用途、备注或项目" aria-label="搜索${K.name}" autofocus></label>
         ${kind === "video" ? "" : `<select class="field cd-source" aria-label="按来源筛选"><option value="">全部来源</option></select>`}
         <button class="btn sm" data-cd="upload"><i class="pi pi-upload"></i>上传</button></div>
-        <div class="cd-batch"></div><div class="cd-lib" data-drop-files="${kind}"></div></div></div>`);
-    // Batch operations only change castBench. Never call stage/collect or rewrite prompts.
+        <div class="mc-tags" role="group" aria-label="按用途筛选，可多选"></div><div class="cd-batch"></div><div class="cd-lib" data-drop-files="${kind}"></div></div></div>`);
+    // Bench changes do not modify cast slots. Staging is an explicit separate action.
     const leftPane=body.querySelector(".cd-left");
     const jump=leftPane.querySelector("[data-jump-bench]");
     leftPane.addEventListener("scroll",()=>{
@@ -2621,7 +2740,7 @@
     const local=k=>DT.data.library[k].filter(x=>!x.orphan);
     let batchProgress = "", batchNote = "";
     const resolved = new Map();
-    const targetId = it => project === current ? it.id : resolved.get(it.id) || it.id;
+    const targetId = it => resolved.get(it.id) || originId(it);
     function eligible(k,items) {
       const skip=new Set([...M.bench(s)[k],...g.refs[k]].map(r=>r.id));
       return items.filter(it=>{
@@ -2633,7 +2752,6 @@
     }
     const selectedItems=()=>visible.filter(x=>picks.has(x.id));
     function tools(){
-      const away = project !== current;
       toolbar.hidden = false;
       if (batchProgress) {
         (toolbar.querySelector("[role=status]") || toolbar).textContent = batchProgress;
@@ -2648,9 +2766,12 @@
       toolbar.innerHTML=mode?
         `<span class="batch-summary">${mode==="manage"?"管理候场":"批量选择"} · 已选 ${chosen.length}/${total}</span>`+
         btn("all","全选",!total)+btn("invert","反选",!total)+
-        (mode==="manage"?btn("pin","标星",!chosen.length)+btn("unpin","取消标星",!chosen.length)+btn("remove","移出候场",!chosen.length):button("加入候场"))+btn("exit","退出"):
-        `<span class="batch-split">${button("一键加入候场")}<button type="button" class="btn sm" data-batch="more" aria-label="更多批量操作" aria-haspopup="menu"><i class="pi pi-angle-down"></i></button></span>
-        <span class="t3">${total} 项</span>`+btn("pick","多选")+(away ? "" : btn("manage","管理候场",!M.bench(s)[kind].length));
+        (mode==="manage"?btn("pin","标星",!chosen.length)+btn("unpin","取消标星",!chosen.length)+btn("remove","移出候场",!chosen.length):button("加入候场"))+
+        btn("stage","加入本段",!chosen.length)+
+        (scope==="local"&&kind!=="video"?btn("detach","从库移除",!chosen.length):"")+
+        (mode==="manage"?"":btn("exit","退出")):
+        `<span class="batch-split">${button(purposes.size||query.value||origin?.value?"筛选结果加入候场":"一键加入候场")}<button type="button" class="btn sm" data-batch="more" aria-label="更多批量操作" aria-haspopup="menu"><i class="pi pi-angle-down"></i></button></span>
+        <span class="t3">${total} 项</span>`+btn("pick","多选");
       if (batchNote) {
         const note = document.createElement("span");
         note.className = "t3";
@@ -2659,11 +2780,11 @@
         toolbar.append(note);
       }
       if(prior) (toolbar.querySelector('[data-batch="'+prior+'"]:enabled')||toolbar.querySelector("button:enabled"))?.focus({preventScroll:true});
-      body.querySelector(".cd-lib-title").textContent=mode==="manage"?"剧集候场":away?project:"本剧素材库";
+
     }
     function switchMode(next){
       batchNote="";mode=next;picks.clear();lastPick=null;draw();
-      body.querySelector(".cd-lib").scrollTop=0;
+      if(next)body.querySelector(".cd-lib").scrollTop=0;
     }
     // Resolve foreign cards serially. Each image/audio import advances the library revision.
     async function collectBatch(items) {
@@ -2690,7 +2811,7 @@
           if ((kind === "video" || !DT.live) && i % 10 === 0) await new Promise(resolve => setTimeout(resolve, 16));
           if (!valid()) return;
           try {
-            const it = kind === "video" || !DT.live ? item : await DT.sync.collectItem(kind, item, from);
+            const it = await acquire(item);
             if (!valid()) return;
             if (!it?.id || !M.availableRef(kind, it)) throw Error("素材不可用");
             resolved.set(item.id, it.id);
@@ -2704,7 +2825,7 @@
         const fresh = [...ready.values()].filter(it => !skip.has(it.id));
         for (const it of fresh) {
           const old = libNow().find(x => x.id === it.id);
-          if (!old) libNow().push({ ...it, source: from, orphan: kind === "video" });
+          if (!old) libNow().push({ ...it, orphan: kind === "video" });
           else if (kind === "video" && old.missingPool) Object.assign(old, it, {orphan:true, missingPool:false});
         }
         if (fresh.length) {
@@ -2729,7 +2850,7 @@
       }
     }
     function runBatch(op,groups){
-      if(collecting||S()!==s||G()!==g||!body.isConnected)return;
+      if(loading||working||collecting||S()!==s||G()!==g||!body.isConnected)return;
       if(project!==current) {
         if(op==="add" && groups.length===1 && groups[0][0]===kind) return collectBatch(groups[0][1]);
         return;
@@ -2762,7 +2883,7 @@
       const entry=DT.history.back.at(-1);
       s.castBench=next;
       const after=JSON.stringify(next);
-      const refresh=()=>{refreshCast();changed();if(body.isConnected)switchMode("");};
+      const refresh=()=>{refreshCast();changed();if(body.isConnected)switchMode(scope==="bench"?"manage":"");};
       refresh();
       DT.toast(`已${label} ${changedCount} 项，跳过 ${total-changedCount} 项${external && kind !== "video" ? "。撤销仅移出候场" : ""}`,{ms:6500,action:{label:"撤销",run:()=>{
         if(S()!==s||JSON.stringify(s.castBench)!==after||DT.history.back.at(-1)!==entry)
@@ -2782,7 +2903,7 @@
       const key=ev.target.closest("[data-batch-id]"), b=ev.target.closest("[data-batch]");
       if(!key&&!b)return;
       ev.stopImmediatePropagation();
-      if(collecting)return;
+      if(loading||working||collecting)return;
       if(key){
         const id=key.dataset.batchId, i=visible.findIndex(x=>x.id===id), j=visible.findIndex(x=>x.id===lastPick);
         if(ev.shiftKey&&j>=0){
@@ -2791,6 +2912,8 @@
         lastPick=id;selection();return;
       }
       const cmd=b.dataset.batch;
+      if(cmd==="stage")return stageMany(selectedItems());
+      if(cmd==="detach")return detach(selectedItems());
       if(cmd==="more")return DT.menu.atElement([
         {label:"当前筛选结果加入候场",disabled:!eligible(kind,visible).length,run:()=>runBatch("add",[[kind,visible]])},
         {label:"全部"+K.name+"加入候场",disabled:!eligible(kind,pool()).length,run:()=>runBatch("add",[[kind,pool()]])},
@@ -2810,14 +2933,338 @@
       const state=mode==="manage"?(parked?.pinned?"★ 常驻":"候场"):g.refs[kind].some(r=>r.id===targetId(it))?"本段已用":parked?"已在候场":M.availableRef(kind,it)?"可加入":"不可用";
       return `<button type="button" class="batch-card" data-batch-id="${esc(it.id)}" aria-pressed="${picks.has(it.id)}">
         <span class="cd-thumb is-${kind}">${art?`<img src="${esc(art)}" alt="" draggable="false">`:`<i class="pi ${K.icon}"></i>`}<i class="pi pi-check batch-check"></i></span>
-        <b>${esc(it.name)}</b><span class="t3">${state}</span></button>`;
+        <b>${esc(it.name)}</b><span class="t3">${state}${it.originProject?" · "+esc(it.originProject):""}</span></button>`;
     }
+    const grid=body.querySelector(".cd-lib"), nav=body.querySelector(".mc-nav");
+    const query=body.querySelector(".cd-right input");
+    const tags=body.querySelector(".mc-tags"), purposes=new Set(), origin=body.querySelector(".cd-source");
+    const snapshots=new Map();
+    let disposed=false, refreshing=false, loadNote="", projectList=[], indexVersion=0, working=false;
+    const fixed=[["local","本剧素材","images"],["bench","剧集候场","bookmark"],
+      ["recent","最近使用","clock"],["all","全部项目","folder-open"]];
+    const scopeLabel=()=>fixed.find(([key])=>key===scope)?.[1]||project;
+    const active=()=>!disposed&&body.isConnected&&S()===s&&G()===g&&(s.refProject||s.project)===current;
+    function paintNav(){
+      const entries=[...fixed,...projectList.map(p=>["project:"+p.name,p.name,"folder"])];
+      nav.innerHTML=entries.map(([key,label,icon],i)=>`<button type="button" class="btn is-ghost sm"
+        data-scope="${esc(key)}" aria-pressed="${scope===key}" title="${esc(label)}">
+        <i class="pi pi-${icon}" aria-hidden="true"></i><span>${esc(label)}</span>${i>=4?`<small>${projectList[i-4][kind]??""}</small>`:""}</button>`).join("");
+    }
+    async function indexProjects(){
+      const version=++indexVersion;
+      paintNav();
+      try{
+        const rows=DT.live?await DT.sync.loadReferenceProjects():Object.entries(DT.demoProjects||{}).map(([name,x])=>({name,[kind]:x[kind]?.length}));
+        if(disposed||version!==indexVersion)return;
+        projectList=rows.filter(x=>x.name!==current&&x[kind]>0);
+        paintNav();
+      }catch(err){if(!disposed)DT.toast("项目列表读取失败，请刷新重试")}
+    }
+    async function navigate(next,force=false){
+      if(!active()||working||collecting||refreshing)return;
+      if(!loading)snapshots.set(scope,{term:query.value,purpose:[...purposes],origin:origin?.value,
+        mode,ids:[...picks],scroll:grid.scrollTop,lastPick});
+      const ticket=++epoch;
+      const valid=()=>active()&&ticket===epoch;
+      const previous=snapshots.get(next);
+      const name=next==="all"?allProjects:next.startsWith("project:")?next.slice(8):current;
+      const results=[], failed=[];
+      loading=true;
+      grid.inert=toolbar.inert=true;
+      grid.setAttribute("aria-busy","true");
+      loadNote="正在读取素材…";
+      draw();
+      try{
+        if(force){
+          refreshing=true;
+          if(DT.live){
+            await DT.sync.refreshReferenceProject(current,s);
+            if(valid())refreshCast();
+          }
+          if(!valid())return;
+          await indexProjects();
+        }else if(next==="all"&&!projectList.length)await indexProjects();
+        if(!valid())return;
+        const projects=name===allProjects?projectList.map(x=>x.name):name===current?[]:[name];
+        let cursor=0;
+        async function worker(){
+          while(valid()&&cursor<projects.length){
+            const i=cursor++, p=projects[i];
+            try{
+              const list=DT.live?await DT.sync.readKind(p,kind):DT.demoProjects[p][kind];
+              results[i]=list;
+            }catch(err){failed.push(p);results[i]=[]}
+          }
+        }
+        await Promise.all(Array.from({length:Math.min(3,projects.length)},worker));
+        if(!valid())return;
+        if(name===allProjects){
+          const wrap=(p,items)=>items.map(it=>({...it,originProject:p,original:it,id:JSON.stringify([p,it.id])}));
+          other=[...wrap(current,local(kind)),...projects.flatMap((p,i)=>wrap(p,results[i]))];
+        }else other=results[0]||[];
+        project=name;scope=next;
+        loadNote=failed.length?`${failed.length} 个项目未能读取，请刷新重试`:"";
+        mode=next==="bench"?"manage":previous?.mode||"";
+        picks.clear();resolved.clear();batchNote="";
+        previous?.ids.forEach(id=>picks.add(id));lastPick=previous?.lastPick??null;
+        query.value=previous?.term||"";purposes.clear();previous?.purpose.forEach(p=>purposes.add(p));
+        if(origin)origin.value=previous?.origin||"";
+      }catch(err){loadNote=err.message||"素材读取失败，请重试"}
+      finally{
+        refreshing=false;
+        if(valid()){
+          loading=false;
+          grid.inert=toolbar.inert=false;
+          grid.removeAttribute("aria-busy");
+          paintNav();draw();grid.scrollTop=previous?.scroll||0;
+        }
+      }
+    }
+    nav.onclick=e=>{const b=e.target.closest("[data-scope]");if(b)navigate(b.dataset.scope)};
+    let expanded=false, lastTags="";
+    function paintTags(counts,total){
+      const options=[...new Set([...PURPOSES[kind].slice(1),...counts.keys(),"未设置",...purposes])]
+        .filter(p=>p&&(counts.has(p)||purposes.has(p)));
+      const chip=(p,n,on)=>`<button type="button" data-tag="${esc(p)}" aria-pressed="${on}">${on&&p?"✓ ":""}${esc(p||"全部")} <small>${n}</small></button>`;
+      const html=chip("",total,!purposes.size)+options.map((p,i)=>expanded||i<4||purposes.has(p)?chip(p,counts.get(p)||0,purposes.has(p)):"").join("")+
+        (options.length>4?`<button type="button" data-expand aria-expanded="${expanded}">${expanded?"收起":"更多"}</button>`:"");
+      if(html!==lastTags){tags.innerHTML=lastTags=html}
+    }
+    tags.onclick=e=>{
+      const b=e.target.closest("button");if(!b||working||collecting||loading)return;
+      const p=b.dataset.tag;
+      if(p===undefined)expanded=!expanded;
+      else if(!p)purposes.clear();
+      else if(!purposes.delete(p))purposes.add(p);
+      draw();grid.scrollTop=0;
+      [...tags.children].find(x=>x.dataset.tag===p)?.focus({preventScroll:true});
+    };
+    async function uploadHere(files,use=false){
+      if(!active()||body.hidden||working||collecting||loading||!files.length)return;
+      const bench=scope==="bench"&&!use;
+      working=true;
+      body.querySelector("[data-cd=upload]").disabled=true;
+      let items;
+      try{items=await uploadInto(kind,files,use)}
+      catch(err){DT.toast(err.message)}
+      finally{working=false;body.querySelector("[data-cd=upload]").disabled=false}
+      if(!items?.length||!active())return;
+      if(bench){
+        const fresh=eligible(kind,items);
+        if(fresh.length)commitBatch("add",[[kind,fresh]]);
+      }
+      if(body.hidden||use){draw();return}
+      if(!bench&&scope!=="local")await navigate("local");
+      if(!active())return;
+      query.value="";
+      if(origin)origin.value="";
+      purposes.clear();picks.clear();lastPick=null;mode=bench?"manage":"";
+      draw();
+      const id=items[0].id;
+      const tile=[...grid.children].find(el=>(el.dataset.centerId||el.dataset.batchId)===id);
+      if(tile){tile.scrollIntoView({block:"nearest"});tile.focus({preventScroll:true})}
+    }
+
+    const asRows=items=>items.map(it=>({it,k:kind,key:it.id}));
+    let actionRows=[];
+    const actions=DT.reference.libraryActions({
+      root:body,current,series:s,demoKind:kind,valid:()=>active()&&!body.hidden&&project===current,
+      choices:()=>actionRows,usage:r=>M.segments(s).filter(seg=>seg.refs[kind].some(ref=>ref.id===r.it.id)),
+      getBusy:()=>working||collecting||loading,setBusy:v=>{working=v},paintInfo:()=>{},
+      draw:()=>{refreshCast();if(active())draw()}
+    });
+    async function duplicates(){
+      const ready=()=>active()&&!body.hidden&&scope==="local"&&project===current&&kind!=="video";
+      if(!ready()||working||loading||collecting)return;
+      const cards=local(kind), byId=new Map(cards.map(it=>[it.id,it]));
+      let result;
+      working=true;
+      try{
+        if(DT.live)result=await DT.api.duplicates(current,kind);
+        else{
+          const sets=new Map();
+          for(const it of cards){
+            const key=it.demoDigest;
+            if(!key)continue;
+            if(!sets.has(key))sets.set(key,[]);
+            sets.get(key).push(it.id);
+          }
+          result={groups:[...sets.values()].filter(ids=>ids.length>1),skipped:0};
+        }
+      }catch(err){DT.toast(err.message);return}finally{working=false}
+      if(!ready())return;
+      const {groups,skipped,revision}=result;
+      const suffix=skipped?" · "+skipped+" 项无法核验":"";
+      if(!groups.length)return DT.toast("未发现完全相同的素材"+suffix);
+      if(groups.flat().some(id=>!byId.has(id)))return DT.toast("素材库已变化，请刷新");
+      const panel=h('<div class="dlg-text"><p>每组选择一张保留在库中。名称或用途需要分别保留时，请取消勾选该组。已有引用不变，可通过「恢复关联」撤销。</p></div>');
+      const uses=new Map();
+      for(const seg of M.segments(s))for(const ref of seg.refs[kind])uses.set(ref.id,(uses.get(ref.id)||0)+1);
+      const plans=groups.map((ids,i)=>{
+        const box=h('<section style="padding:12px 0;border-top:1px solid currentColor"><label><input type="checkbox"> 整理第 '+(i+1)+' 组</label></section>');
+        const enabled=box.querySelector("input");
+        const rows=ids.map(id=>byId.get(id)).sort((a,b)=>(uses.get(b.id)||0)-(uses.get(a.id)||0));
+        enabled.checked=rows.every(it=>it.purpose===rows[0].purpose&&it.note===rows[0].note);
+        for(const it of rows){
+          const line=h('<label style="display:flex;align-items:center;gap:10px;padding:6px;cursor:pointer"><input type="radio"><span style="overflow-wrap:anywhere"></span></label>');
+          const radio=line.firstChild;
+          radio.name="keep37_"+i;radio.value=it.id;radio.checked=it===rows[0];
+          radio.onchange=()=>enabled.checked=true;
+          if(kind==="image"&&it.src){
+            const img=new Image(48,48);img.style.objectFit="contain";img.src=it.src;radio.after(img);
+          }
+          line.lastChild.textContent=it.name+" · "+(it.purpose||"未设置")+" · 本剧引用 "+(uses.get(it.id)||0)+" 次"+(it.note?" · "+it.note:"");
+          box.append(line);
+        }
+        panel.append(box);
+        return {box,enabled,rows};
+      });
+      DT.dialog.open({title:"素材查重",resize:"library",sub:groups.length+" 组相同素材"+suffix,body:panel,buttons:[
+        {label:"检查引用",kind:"primary",run:()=>{
+          if(!ready())return;
+          const pairs=[];
+          for(const {box,enabled,rows} of plans)if(enabled.checked){
+            const keeper=box.querySelector("input[type=radio]:checked").value;
+            for(const it of rows)if(it.id!==keeper)pairs.push([it.id,keeper]);
+          }
+          if(!pairs.length){DT.toast("请勾选要整理的组");return false}
+          actionRows=asRows(pairs.map(([id])=>byId.get(id)));
+          actions.remove(actionRows,Object.fromEntries(pairs),revision);
+        }},{label:"取消"}]});
+    }
+    function detach(items){
+      if(project!==current||kind==="video"||!items.length||working||collecting||loading)return;
+      actionRows=asRows(items);
+      return actions.remove(actionRows);
+    }
+    async function acquire(item){
+      const original=raw(item),from=source(item);
+      if(from===current||kind==="video")return original;
+      const it=DT.live?await DT.sync.collectItem(kind,original,from):{...original,source:from};
+      if(!it)throw Error("素材未能收进本剧素材库，请重试");
+      resolved.set(item.id,it.id);
+      if(!DT.live&&!libNow().some(x=>x.id===it.id))libNow().push(it);
+      return it;
+    }
+    async function stageMany(items){
+      if(!active()||loading||working||collecting||!items.length)return;
+      const available=K.max-g.refs[kind].length;
+      const needed=new Set(items.filter(it=>M.availableRef(kind,it)&&!g.refs[kind].some(r=>r.id===targetId(it))).map(targetId));
+      if(needed.size>available)return DT.toast(`本段还能加入 ${available} 项，请减少选择或先加入候场`);
+      const before=JSON.stringify(g.refs[kind]), seen=new Set(g.refs[kind].map(r=>r.id)), fresh=[];
+      const owner=DT.data.library;
+      const valid=()=>active()&&!body.hidden&&owner===DT.data.library&&JSON.stringify(g.refs[kind])===before;
+      collecting=true;
+      try{
+        for(const item of items){
+          if(!valid())return;
+          if(seen.size>=K.max)break;
+          if(seen.has(targetId(item))||!M.availableRef(kind,item))continue;
+          const it=await acquire(item);
+          if(!valid())return;
+          if(!seen.has(it.id)){seen.add(it.id);fresh.push(it)}
+        }
+        if(!fresh.length)return DT.toast("没有可加入的素材，请检查剩余位置和已用素材");
+        for(const it of fresh)if(!libNow().some(x=>x.id===it.id))libNow().push({...it,orphan:true});
+        const next=g.refs[kind].concat(fresh.map(it=>M.stageRef(g,kind,it)));
+        await commitRefs(g,kind,next,"批量加入本段",{benchIds:fresh.map(it=>it.id)});
+        if(active()){
+          picks.clear();lastPick=null;
+          if(scope!=="bench")mode="";
+          draw();
+          DT.toast(`已加入本段 ${fresh.length} 项，跳过 ${items.length-fresh.length} 项`);
+        }
+      }catch(err){DT.toast(err.message)}
+      finally{collecting=false}
+    }
+    function folder(name,area){
+      if(!DT.live)return DT.toast("演示模式不会打开本地文件夹");
+      if(!["localhost","127.0.0.1","[::1]"].includes(location.hostname))return DT.toast("请在运行 ComfyUI 的电脑上打开目录");
+      DT.api.openAssetFolder(area,name).catch(err=>DT.toast(err.message));
+    }
+    const tileOf=node=>node.closest("[data-center-id],[data-batch-id]");
+    const itemOf=tile=>tile&&visible.find(x=>x.id===(tile?.dataset.centerId??tile?.dataset.batchId));
+    function menu(tile,point){
+      const it=itemOf(tile);
+      if(!it||working||loading||collecting||!active())return;
+      const own=project===current&&!it.orphan, localEdit=own&&kind!=="video"&&scope!=="bench";
+      const items=picks.has(it.id)?selectedItems():[it], ids=items.map(x=>x.id);
+      const safe=fn=>()=>active()&&!body.hidden&&tile.isConnected&&itemOf(tile)===it&&!working&&!loading&&!collecting?fn():DT.toast("素材已变化，请重新选择");
+      const entries=[
+        {label:"预览",icon:"pi-eye",disabled:!it.src,reason:"预览不可用",run:safe(()=>DT.reference.preview(kind,raw(it)))},
+        {label:"加入本段",icon:"pi-plus",disabled:g.refs[kind].length>=K.max,reason:"本段已满",run:safe(()=>stageMany(items))},
+        ...(mode==="manage"?[]:[{label:"加入候场",icon:"pi-bookmark",disabled:!eligible(kind,items).length,reason:"已加入或不可用",run:safe(()=>runBatch("add",[[kind,items]]))}]),"-"];
+      if(own&&tile.dataset.own){
+        entries.push({label:kind==="video"?"素材信息":"素材信息与备注",icon:"pi-info-circle",run:safe(()=>assetInfo(tile,it.id))});
+        tile.dispatchEvent(new CustomEvent("center-options",{bubbles:true,detail:{entries,safe}}));
+      }
+      if(own&&tile.dataset.own)entries.push({label:"重命名素材",kbd:"F2",icon:"pi-pencil",run:safe(()=>tile.querySelector(".name-entry")?.click())});
+      if(localEdit&&items.length===1)entries.push({label:"创建独立副本",run:safe(async()=>{
+        if(working||loading||collecting)return;
+        working=true;
+        try{
+          if(DT.live)await DT.sync.copyCard(kind,raw(it));
+          else{
+            const original=raw(it);
+            original.demoDigest??=original.id;
+            DT.data.library[kind].push({...original,id:DT.u.uid(kind[0]),name:it.name+" 副本"});
+          }
+          if(active()){draw();DT.toast("已创建副本，可单独设置用途")}
+        }catch(err){DT.toast(err.message)}finally{working=false}
+      })});
+      if(localEdit)entries.push({label:"设置素材用途",sub:PURPOSES[kind].map(p=>({label:p,checked:items.length===1&&p===it.purpose,run:safe(()=>actions.edit(asRows(items),{purpose:p}))}))});
+      if(!own&&!it.orphan&&scope!=="bench")entries.push({label:"查看所在项目",run:safe(()=>navigate(source(it)===current?"local":"project:"+source(it)))});
+      const area=kind==="video"?it.entry?.source||"uploads":kind;
+      entries.push({label:"打开项目素材目录",icon:"pi-folder-open",run:safe(()=>folder(it.entry?.project||source(it),area))});
+      if(localEdit)entries.push("-",{label:"从本剧素材库移除"+(ids.length>1?`（${ids.length}）`:""),danger:true,kbd:"Delete",run:safe(()=>detach(items))});
+      else if(kind==="video")entries.push("-",{label:"从素材库移除",disabled:true,reason:"请在 Toolbox 的"+(it.pool||"投放池或裁切池")+"管理原视频"});
+      if(point)DT.menu.show(entries,point.x,point.y);else DT.menu.atElement(entries,tile);
+    }
+    grid.addEventListener("center-menu",e=>menu(e.target,e.detail));
+    grid.addEventListener("contextmenu",e=>{
+      const tile=tileOf(e.target);
+      if(!tile||DT.u.isText(e.target))return;
+      e.preventDefault();menu(tile,{x:e.clientX,y:e.clientY});
+    });
+    body.addEventListener("click",e=>{
+      const op=e.target.closest("[data-mc]")?.dataset.mc;
+      if(op){
+        e.stopImmediatePropagation();
+        if(op==="reload")return navigate(scope,true);
+        if(op==="duplicates")return duplicates();
+        if(op==="restore")return actions.historyDialog();
+        if(op==="more")return menu(tileOf(e.target));
+        if(op==="folder"){
+          if(kind!=="video")return folder(project,kind);
+          return DT.menu.atElement([["投放池","uploads"],["裁切池","segments"]].map(([label,key])=>({label,run:()=>folder(project,key)})),e.target.closest("button"));
+        }
+      }
+      const tile=e.target.closest("[data-center-id]");
+      if(!tile||loading||working||collecting||!(e.ctrlKey||e.metaKey||e.shiftKey))return;
+      e.preventDefault();e.stopImmediatePropagation();
+      mode="pick";lastPick=tile.dataset.centerId;picks.add(lastPick);draw();grid.querySelector(`[data-batch-id="${CSS.escape(lastPick)}"]`)?.focus({preventScroll:true});
+    },true);
+    body.addEventListener("keydown",e=>{
+      if(DT.u.isText(e.target)||e.isComposing||!active()||loading||working||collecting)return;
+      const tile=tileOf(e.target), item=itemOf(tile);
+      if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="a"&&!e.target.closest(".cd-left")){
+        e.preventDefault();e.stopPropagation();mode||="pick";visible.forEach(it=>picks.add(it.id));draw();
+        grid.querySelector("[data-batch-id]")?.focus({preventScroll:true});
+      }else if(e.key==="Delete"&&!e.repeat&&(item||picks.size)&&kind!=="video"&&project===current&&scope!=="bench"&&!e.target.closest(".cd-left")){
+        e.preventDefault();e.stopPropagation();detach(item&&!picks.has(item.id)?[item]:selectedItems());
+      }else if(item&&(e.key==="ContextMenu"||e.shiftKey&&e.key==="F10")){
+        e.preventDefault();menu(tile);
+      }
+    });
+
+
     const lab = () => M.labels(g.refs);
     if (kind !== "audio") body.classList.add("castdlg-grid");
     // Empty right side never just says "nothing": point to where it might be (plan: 有/无筛选与空状态).
     const emptyPool = () => {
-      const term = body.querySelector(".cd-right .cd-tools input").value.trim() || body.querySelector(".cd-filter").value || body.querySelector(".cd-source")?.value;
+      const term = body.querySelector(".cd-right .cd-tools input").value.trim() || purposes.size || body.querySelector(".cd-source")?.value;
       if (term) return `<div class="empty sm"><p>没有匹配的${K.name}</p></div>`;
+      if(scope==="bench"||scope==="recent"||scope==="all")return `<div class="empty sm"><p>${scope==="bench"?"候场暂无":scope==="recent"?"最近没有使用":"没有找到"}${K.name}</p><button class="btn sm" data-cd="back">回到本剧</button></div>`;
       if (project === current) return `<div class="empty sm"><p>本剧素材库还没有${K.name}</p><span class="t3">上传，或从其他项目找</span><button class="btn sm" data-cd="project"><i class="pi pi-images"></i>去有${K.name}的项目找</button></div>`;
       return `<div class="empty sm"><p>这个项目没有${K.name}</p><button class="btn sm" data-cd="project"><i class="pi pi-images"></i>换一个有${K.name}的项目</button><button class="btn sm is-ghost" data-cd="back">回到本剧</button></div>`;
     };
@@ -2829,23 +3276,25 @@
       body.querySelector(".cd-count").textContent = `${rows.length}/${K.max}`;
       // Header says where you are: this series' library, or browsing another project (picks get collected here).
       const away = project !== current;
-      body.querySelector(".cd-lib-title").textContent = away ? project : "本剧素材库";
-      body.querySelector(".cd-lib-from").textContent = away ? "" : current;
-      body.querySelector('[data-cd="project"] span').textContent = away ? "换一个项目…" : "从其他项目找…";
-      body.querySelector('[data-cd="back"]').hidden = !away;
+      const label=scopeLabel();
+      body.querySelector(".cd-lib-title").textContent=label;
+      body.querySelector(".cd-lib-from").textContent=scope==="local"?current:"";
+      body.querySelector("[data-mc=duplicates]").hidden=body.querySelector("[data-mc=restore]").hidden=scope!=="local"||kind==="video";
+      body.querySelector("[data-mc=folder]").hidden=project===allProjects||scope==="bench"||scope==="recent";
       const note = body.querySelector(".cd-browse-note");
-      note.hidden = !away;
-      if (away) note.querySelector("span").textContent = kind === "video" ? "正在浏览其他项目，视频按来源引用，加入候场不改变本段出场" : "正在浏览其他项目：选用的素材会自动收进本剧素材库";
+      note.hidden = !away && !loadNote;
+      note.querySelector("span").textContent = loadNote || (kind==="video"?"视频按来源引用，原项目保持不变":"选用其他项目的素材会自动收进本剧素材库");
       const srcSel = body.querySelector(".cd-source");
       if (srcSel) {
-        srcSel.hidden = away;
+        srcSel.hidden = scope!=="local";
         const was = srcSel.value, froms = [...new Set(libNow().filter((it) => !it.orphan && it.source).map((it) => it.source))];
         srcSel.innerHTML = `<option value="">全部来源</option><option value="@own">本剧上传</option>${froms.map((p) => `<option value="${esc(p)}">来自 ${esc(p)}</option>`).join("")}`;
         srcSel.value = [...srcSel.options].some((o) => o.value === was) ? was : "";
       }
       const upload = body.querySelector('[data-cd="upload"]');
-      upload.disabled = project !== current;
-      upload.dataset.tip = upload.disabled ? `上传到剧集素材库：${current}` : "上传素材";
+      upload.disabled = collecting||loading;
+      upload.lastChild.textContent=scope==="bench"?"上传并入候场":scope==="local"?"上传":"上传至本剧";
+      upload.dataset.tip = "上传到本剧素材库 · "+current;
       const selected = body.querySelector(".cd-rows");
       const selectedImages = new Map([...selected.querySelectorAll(".cd-media img")].map(img => [img.closest(".cd-row").dataset.asset, img]));
       selected.innerHTML = rows.length ? rows.map((r, i) => {
@@ -2853,15 +3302,16 @@
         const label = kind === "image" ? L.image[i] : kind === "audio" ? L.audio[i] : L.video[i];
         const media = kind === "image" ? `<img src="${esc(it?.src||"")}" alt="" draggable="false">` : kind === "video" ? it?.poster ? `<img src="${esc(it.poster)}" alt="" draggable="false">` : "无封面" : `<i class="pi pi-volume-up" aria-hidden="true"></i>`;
         return `<div class="cd-row" tabindex="0" role="group" aria-haspopup="menu" data-i="${i}" data-asset="${esc(r.id)}">
-          ${kind === "audio" ? '<i class="pi pi-bars grip" draggable="true" data-tip="拖动排序"></i>' : ""}<div class="cd-media is-${kind}"${kind === "audio" ? "" : ' draggable="true" data-tip="拖动封面排序"'}>${media}${videoPreview(it)}</div>
+          ${kind === "audio" ? '<i class="pi pi-bars grip" draggable="true" data-tip="拖动排序"></i>' : ""}
+          ${kind==="audio"?`<button class="icon-btn sm mc-listen" data-listen="${esc(r.id)}" aria-label="试听原音频" data-tip="试听原音频" ${it?.src?"":"disabled"}><i class="pi pi-play"></i></button>`:`<div class="cd-media is-${kind}" draggable="true" data-tip="拖动封面排序">${media}${videoPreview(it)}</div>`}
           <div class="cd-main"><div class="cd-line1"><code data-tip="${esc(label)}">${esc(label.replace(/^<Picture (\d+)>$/, "P$1").replace(/^<Video (\d+)>$/, "V$1"))}</code>${nameEntry(it?.name||"已删除","cd-name",!it?.orphan&&M.availableRef(kind,it))}<button class="icon-btn sm cd-info" data-cd-info="${esc(r.id)}" data-tip="名称和备注（全剧共用）" aria-label="编辑素材信息"><i class="pi pi-info-circle"></i></button>${pinButton(kind,r)}</div>
             <div class="cd-line2"><select class="field" data-purpose="${i}" aria-label="用途">${PURPOSES[kind].map((p) => `<option${p === r.purpose ? " selected" : ""}>${p}</option>`).join("")}</select>
               ${kind === "audio" ? `<button type="button" class="icon-btn sm" data-whole="${i}" aria-label="恢复整段" data-tip="恢复整段" ${!r.start&&r.end==null?"disabled":""}><i class="pi pi-replay"></i></button><input aria-label="截取开始秒数" class="field t-in" type="number" step="0.1" min="0" value="${r.start}" data-ab="start:${i}"><span class="t3">–</span><input class="field t-in" type="number" step="0.1" aria-label="截取结束秒数" value="${r.end ?? ""}" placeholder="${it?.dur || "结尾"}" data-ab="end:${i}"><span class="t3">${it?.dur ? `/ ${durText(it.dur)}` : ""}</span>` : ""}
               ${kind === "video" ? `<span class="t3">${esc(it?.pool || "")}</span><label class="switch sm${it?.hasAudio ? "" : " is-disabled"}" ${it?.hasAudio ? "" : `data-tip="${soundState(it)}"`}><input type="checkbox" data-track="${i}" ${r.audio ? "checked" : ""} ${it?.hasAudio || r.audio ? "" : "disabled"}><i></i>${it?.hasAudio||r.audio?"原音轨":soundState(it)}</label>` : ""}
             </div>${kind === "audio" && it?.dur ? `<div class="cd-trim" data-trim="${i}"><span class="cd-wave">读取波形…</span><span class="trim-sel" style="left:${(r.start / it.dur) * 100}%;width:${((aEnd(r, it) - r.start) / it.dur) * 100}%"><i class="h l"></i><i class="h r"></i></span></div>` : ""}
             </div>
-          <button class="icon-btn sm cd-down" data-bench-down="${i}" data-tip="下场（留在候场）" aria-label="下场"><i class="pi pi-arrow-down"></i></button><button class="icon-btn sm" data-rm="${i}" data-tip="从这一段移除"><i class="pi pi-times"></i></button></div>`;
-      }).join("") : `<div class="empty sm"><p>这一段还没有${K.name}</p><span class="t3">从右侧点击加入，或直接拖入文件</span></div>`;
+          <button class="icon-btn sm cd-down" data-bench-down="${i}" data-tip="下场（留在候场）" aria-label="下场"><i class="pi pi-arrow-down"></i></button><button class="icon-btn sm" data-rm="${i}" aria-label="从这一段移除" data-tip="从这一段移除"><i class="pi pi-times"></i></button></div>`;
+      }).join("") : `<div class="empty sm"><p>这一段还没有${K.name}</p><span class="t3">从素材库点击加入，或直接拖入文件</span></div>`;
       // 候场 in the workbench: same items as the editor's bench strip, with 上场 / remove.
       const bench = M.bench()[kind], usedHere = new Set(rows.map((r) => r.id));
       const filters = body.querySelector(".cd-bench-tools");
@@ -2897,28 +3347,37 @@
           el.innerHTML = `<svg viewBox="0 0 192 32" preserveAspectRatio="none" role="img" aria-label="音频波形"><path d="${path}"/></svg>`;
         }, () => { el.textContent = "波形不可用"; });
       });
-      const term = body.querySelector(".cd-right .cd-tools input").value.trim().toLowerCase(), pf = body.querySelector(".cd-filter").value;
-      const sf = project === current ? body.querySelector(".cd-source")?.value || "" : "";
+      const term = body.querySelector(".cd-right .cd-tools input").value.trim().toLowerCase();
+      const sf = scope==="local" ? body.querySelector(".cd-source")?.value || "" : "";
       const srcOk = (it) => !sf || (sf === "@own" ? !it.source : it.source === sf);
       // Match an external card to its collected copy before testing the current segment's status.
       const inSeg = usedHere, parked = new Set(bench.map((r) => r.id));
-      const fileOf = (it) => it.entry?.filename || String(it.id).split("/").pop();
-      const collectedFrom = it => resolved.has(it.id) ? {id:targetId(it)} : DT.sync.collectedItem(kind,it,project);
-      const usedSet = new Set(pool().filter((it) => inSeg.has(it.id) || (project !== current && inSeg.has(collectedFrom(it)?.id))).map((it) => it.id));
-      const used = usedSet, full = g.refs[kind].length >= K.max;
+      const full=g.refs[kind].length>=K.max;
       const libraryById=new Map(libNow().map(it=>[it.id,it]));
       shelfIndex=new Map(bench.map(r=>[r.id,r]));
       const candidates=mode==="manage"?bench.map(r=>libraryById.get(r.id)||{id:r.id,name:"已失效"}):pool();
-      visible=candidates.filter(it=>(!term||(it.name||"").toLowerCase().includes(term))&&(!pf||it.purpose===pf)&&srcOk(it));
+      const words=term.split(/\s+/);
+      const matched=candidates.filter(it=>{
+        if(!srcOk(it))return false;
+        if(!term)return true;
+        const text=[it.name,it.purpose,it.note,it.source,source(it)].join(" ").toLowerCase();
+        return words.every(w=>text.includes(w));
+      });
+      const counts=new Map();
+      const role=it=>it.purpose||"未设置";
+      for(const it of matched)counts.set(role(it),(counts.get(role(it))||0)+1);
+      paintTags(counts,matched.length);
+      visible=purposes.size?matched.filter(it=>purposes.has(role(it))):matched;
       const shown=new Set(visible.map(it=>it.id));
       for(const id of picks)if(!shown.has(id))picks.delete(id);
       tools();
       const poolHtml = mode ? visible.map(pickCard).join("")||emptyPool() : visible.map((it) => {
-        const media = kind === "image" ? `<img src="${it.src}" alt="" draggable="false">` : kind === "video" ? `<img src="${it.poster}" alt="" draggable="false"><span class="tile-dur">${durText(it.dur)}</span>` : `<i class="pi pi-volume-up" aria-hidden="true"></i>`;
-        const canUse = !used.has(it.id) && !full;
-        const canPark = !parked.has(it.id) && !(project !== current && parked.has(collectedFrom(it)?.id));
-        return `<div class="cd-lib-item"${project===current ? ` tabindex="0" aria-haspopup="menu" data-own="${esc(it.id)}"` : ""}${canUse || canPark ? ` draggable="true" data-lib-drag="${esc(it.id)}"` : ""}><button class="cd-item${used.has(it.id) ? " is-used" : ""}" data-add="${esc(it.id)}" aria-label="${esc(it.name)}" ${canUse ? "" : "disabled"} ${full && !used.has(it.id) ? `data-tip="已满 ${K.max} 个"` : ""}>
-          <span class="cd-thumb is-${kind}">${media}${used.has(it.id) ? `<span class="pc-cover"><i class="pi pi-check"></i></span>` : ""}</span>${project===current?"</button>":""}${project===current?nameEntry(it.name,"cd-iname",!it.orphan&&M.availableRef(kind,it)):`<span class="cd-iname" title="${esc(it.name)}">${esc(it.name)}</span>`}<span class="t3"><span class="lib-purpose">${esc(it.purpose||"未设置")}</span>${it.fromGrab ? " · 截帧" : ""}${project === current && it.source ? `<span class="cd-src" title="来自 ${esc(it.source)}"> · ${esc(it.source)}</span>` : ""}</span>${project!==current?"</button>":""}${videoPreview(it)}${canPark ? `<button type="button" class="icon-btn sm cd-park" data-cd-park="${esc(it.id)}" data-tip="加入剧集候场" aria-label="将 ${esc(it.name)} 加入剧集候场"><i class="pi pi-bookmark"></i></button>` : ""}</div>`;
+        const media = kind === "image" ? `<img loading="lazy" src="${esc(it.src)}" alt="" draggable="false">` : kind === "video" ? `<img loading="lazy" src="${esc(it.poster)}" alt="" draggable="false"><span class="tile-dur">${durText(it.dur)}</span>` : `<i class="pi pi-volume-up" aria-hidden="true"></i>`;
+        const used=inSeg.has(targetId(it));
+        const canUse = !used && !full && M.availableRef(kind,it);
+        const canPark = !parked.has(targetId(it)) && M.availableRef(kind,it);
+        return `<div class="cd-lib-item" tabindex="0" aria-haspopup="menu" data-center-id="${esc(it.id)}"${project===current ? ` data-own="${esc(it.id)}"` : ""}${canUse || canPark ? ` draggable="true" data-lib-drag="${esc(it.id)}"` : ""}><button class="cd-item${used ? " is-used" : ""}" data-add="${esc(it.id)}" aria-label="${esc(it.name)}" ${canUse ? "" : "disabled"} ${full && !used ? `data-tip="已满 ${K.max} 个"` : ""}>
+          <span class="cd-thumb is-${kind}">${media}${used ? `<span class="pc-cover"><i class="pi pi-check"></i></span>` : ""}</span>${project===current?"</button>":""}${project===current?nameEntry(it.name,"cd-iname",!it.orphan&&M.availableRef(kind,it)):`<span class="cd-iname" title="${esc(it.name)}">${esc(it.name)}</span>`}<span class="t3"><span class="lib-purpose">${esc(it.purpose||"未设置")}</span>${it.fromGrab ? " · 截帧" : ""}${project === current && it.source ? `<span class="cd-src" title="来自 ${esc(it.source)}"> · ${esc(it.source)}</span>` : ""}</span>${project!==current?"</button>":""}${it.originProject?`<small class="mc-source" title="${esc(it.originProject)}">${esc(it.originProject)}</small>`:""}<button class="icon-btn sm mc-more" data-mc="more" aria-label="更多操作 · ${esc(it.name)}"><i class="pi pi-ellipsis-h"></i></button>${videoPreview(it)}${canPark ? `<button type="button" class="icon-btn sm cd-park" data-cd-park="${esc(it.id)}" data-tip="加入剧集候场" aria-label="将 ${esc(it.name)} 加入剧集候场"><i class="pi pi-bookmark"></i></button>` : ""}</div>`;
       }).join("") || emptyPool();
       if (poolHtml !== lastPoolHtml) {
         const poolEl = body.querySelector(".cd-lib");
@@ -2933,6 +3392,8 @@
     };
     body.querySelector(".cd-bench-tools").addEventListener("input", draw);
     body.addEventListener("click", (e) => {
+      const listen=e.target.closest("[data-listen]");
+      if(listen)return DT.reference.preview("audio",libNow().find(it=>it.id===listen.dataset.listen));
       const whole=e.target.closest("[data-whole]");
       if(whole && kind==="audio"){
         const i=+whole.dataset.whole, ref=g.refs.audio[i];
@@ -2945,15 +3406,8 @@
       }
       const park = e.target.closest("[data-cd-park]"); if (park) return useFromLibrary(park.dataset.cdPark, null, true);
       const add = e.target.closest("[data-add]"), rm = e.target.closest("[data-rm]");
-      const browse = (name, loaded) => {
-        mode="";picks.clear();lastPick=null;
-        resolved.clear();batchNote="";project = name; other = loaded ? loaded.items[kind] : [];
-        if (name !== current) castBrowse.set(s.id, name);
-        body.querySelector(".cd-right .cd-tools input").value = ""; body.querySelector(".cd-filter").value = ""; draw();
-      };
-      if (e.target.closest('[data-cd="back"]')) return browse(current, null);
-      if (e.target.closest('[data-cd="manage"]')) return DT.reference.manage(s, kind, () => { if (body.isConnected) draw(); });
-      if (e.target.closest('[data-cd="project"]')) return DT.reference.open({ current, selected: project !== current ? project : castBrowse.get(s.id) || project, kind, label: "浏览这个项目", pick: browse });
+      if(e.target.closest('[data-cd="back"]'))return navigate("local");
+      if(e.target.closest('[data-cd="project"]'))return navigate("all");
       const image = e.target.closest(".cd-row .cd-media.is-image");
       if(image) {
         const rows=g.refs.image.map(r=>DT.data.library.image.find(x=>x.id===r.id));
@@ -2974,7 +3428,7 @@
 
       if (e.target.closest("[data-cd=upload]")) {
         const pick = document.createElement("input"); pick.type = "file"; pick.multiple = true; pick.accept = `${kind}/*`;
-        pick.onchange = () => uploadInto(kind, [...pick.files], false).then(draw);
+        pick.onchange = () => uploadHere([...pick.files]);
         pick.click();
       }
     });
@@ -2983,21 +3437,20 @@
       if (t.dataset.purpose) { touch("修改用途"); g.refs[kind][+t.dataset.purpose].purpose = t.value; refreshCast(); changed(); }
       if (t.dataset.track) { touch("开关原音轨"); g.refs[kind][+t.dataset.track].audio = t.checked; draw(); render(); changed(); DT.toast("已更新视频原声设置"); }
       if (t.dataset.ab) { touch("修改截取区间"); const [k, i] = t.dataset.ab.split(":"); g.refs.audio[+i][k] = k === "end" && t.value === "" ? null : Math.max(0, +t.value); draw(); render(); changed(); }
-      if (t.matches(".cd-filter, .cd-source")) draw();
+      if (t.matches(".cd-source")) draw();
     });
     body.querySelector(".cd-right .cd-tools input").addEventListener("input", draw);
     body.addEventListener("dragover", (e) => {
       if (!DT.u.externalFiles(e)) return;
       const left = e.target.closest(".cd-left");
-      hintCastFiles(e, left || body.querySelector(".cd-right"), kind, !!left,
-        project !== current ? "请切回本剧素材库上传" : "");
+      if(!left&&scope==="bench")return DT.u.fileHint(e,body.querySelector(".cd-right"),"松开上传至本剧并加入候场",kind,"");
+      hintCastFiles(e,left||body.querySelector(".cd-right"),kind,!!left);
     });
     body.addEventListener("drop", (e) => {
       if (!DT.u.externalFiles(e) || !e.dataTransfer.files.length) return;
       e.preventDefault(); e.stopPropagation();
-      if (project !== current) { DT.toast(`请切回“${current}”上传素材`); return; }
       const files = [...e.dataTransfer.files].filter((f) => f.type.startsWith(`${kind}/`));
-      if (files.length) uploadInto(kind, files, !!e.target.closest(".cd-left")).then(draw);
+      if (files.length) uploadHere(files,!!e.target.closest(".cd-left"));
       else DT.toast("请拖入" + KIND[kind].name + "文件");
     });
     // Reorder rows by dragging.
@@ -3076,18 +3529,14 @@
     // `toBench`: park it in 候场 instead of putting it on stage (no number, no slot, nothing to confirm).
     const useFromLibrary = async (id, at, toBench = false) => {
       let found = pool().find((x) => x.id === id);
-      if (!found || collecting) return;
-      if (project !== current && kind !== "video") {
-        collecting = true; body.classList.add("is-collecting");
-        try {
-          const collected = await DT.sync.collectItem(kind, found, project);
-          if (!collected && DT.live) throw new Error("素材未能收进本剧素材库，请重试");
-          if (collected) resolved.set(found.id, collected.id);
-          found = collected || found;
-        }
-        catch (err) { DT.toast(err.message); return; }
-        finally { collecting = false; body.classList.remove("is-collecting"); }
-        if (!body.isConnected || G() !== g) return;
+      if (!found || collecting || working || loading || !active()) return;
+      if (project !== current) {
+        const ticket=epoch;
+        collecting=true;
+        try { found=await acquire(found); }
+        catch(err){DT.toast(err.message);return}
+        finally { collecting=false; }
+        if(!active()||body.hidden||ticket!==epoch)return;
       }
       if (toBench) {
         if (M.bench()[kind].some((x) => x.id === found.id)) { draw(); return; }
@@ -3106,7 +3555,7 @@
       if (body.isConnected) draw();
       if (kind === "audio" && !found.dur && DT.live) DT.sync.audioDuration(DT.data.library.audio.find((x) => x.id === found.id)).then(() => { if (body.isConnected) { draw(); render(); } });
     };
-    // Library-level info (shared by every segment): name and note. Segment fields stay on the left card.
+    // Library-level info is shared by all segments.
     const assetInfo = (anchor, id) => {
       const it = libNow().find((x) => x.id === id); if (!it) return;
       const users = M.segments(s).filter((sg) => sg.refs[kind].some((r) => r.id === id));
@@ -3127,7 +3576,7 @@
         }
         if (k === "note") { const v = e.target.value.slice(0, 400); if (DT.live) DT.sync.noteItem(kind, it, v); else it.note = v; }
       });
-      DT.pop.open(anchor, pop, { side: "bottom", find: () => body.querySelector(`[data-cd-info="${CSS.escape(id)}"]`) });
+      DT.pop.open(anchor, pop, { side: "bottom", find: () => anchor.isConnected?anchor:body.querySelector(`[data-cd-info="${CSS.escape(id)}"]`) });
       pop.querySelector("input")?.focus();
     };
     // Drag the audio trim range.
@@ -3168,11 +3617,8 @@
     draw();
     // Audio lengths are read from the files on demand, so the trim bar can appear.
     if (kind === "audio" && DT.live) Promise.all(g.refs.audio.map((r) => { const it = libNow().find((x) => x.id === r.id); return it ? DT.sync.audioDuration(it) : 0; })).then(() => body.isConnected && draw());
-    const finder = DT.assetFind.mount({body,s,g,kind,current,
-      add(id,first){if(first)touch("批量加入候场");addToBench(kind,id)},
-      refresh(){refreshCast();changed();draw();onCount()}
-    });
-    return {el:body,refresh(){draw();onCount();finder.refresh()},dispose:finder.dispose};
+    indexProjects();
+    return {el:body,refresh(){draw();onCount()},dispose(){epoch++;disposed=true}};
   }
 
   // ---------- actions ----------
@@ -3184,10 +3630,10 @@
     if (kind !== "refine" && /<已下场 (?:Picture|Audio|Video) \d+ #/.test(g.prompt)) {
       DT.toast(`第 ${M.no(s, g)} 段的正文有旧的下场标记，请手动更新这处引用`); return;
     }
-    const p = M.parentSeg(s, g), pc = p && M.cover(s, p);
-    if (kind === "refine" && p && (!pc || pc.stage !== "final")) {
-      DT.toast(`先把第 ${M.no(s, p)} 段的正片精修，这一段才能精修`, { action: { label: "去第 " + M.no(s, p) + " 段", run: () => DT.desk.selectSeg(p.id) } });
-      return;
+    if (kind==="refine" && (DT.live || DT.demoRefine) && !opt.silent) {
+      const target=cardId||g.cover;
+      if(!target)return DT.toast("请先选择草稿");
+      return DT.desk.refineChain(g,target,opt.seed??g.seed);
     }
     if (DT.live) {
       if (!s.workflow || !DT.data.workflows.some((w) => w.id === s.workflow)) { DT.toast("先在剧集设置里选择工作流 API", { action: { label: "剧集设置", run: () => DT.views.seriesSettings() } }); return; }
@@ -3435,6 +3881,7 @@
       DT.reference.preview(kind,it);
     }
     function showCardMenu(card,point,anchor=card,rolesOnly=false){
+      if(card.matches("[data-center-id]"))return card.dispatchEvent(new CustomEvent("center-menu",{bubbles:true,detail:point}));
       const info=menuState(card);if(!info)return;
       clearTimeout(pending);
       const {kind,g,id,it,stage,bench,index,j,ref}=info, refs=g.refs[kind];
@@ -3540,6 +3987,15 @@
         e.preventDefault();e.stopImmediatePropagation();showCardMenu(card,null,e.target);
       }
     },true);
+    document.addEventListener("center-options",e=>{
+      const card=e.target,info=menuState(card);
+      if(!info)return;
+      const {entries,safe}=e.detail;
+      entries.push({label:"查看使用位置",icon:"pi-list",run:safe(()=>detail(info,true))},
+        {label:"复制素材名称",icon:"pi-copy",run:safe(()=>copyAsset(info.it,false))});
+      if(info.kind==="image"&&navigator.clipboard?.write&&window.ClipboardItem)
+        entries.push({label:"复制图片",icon:"pi-image",run:safe(()=>copyAsset(info.it,true))});
+    });
     document.addEventListener("contextmenu",e=>{
       const card=cardOf(e.target);
       if(!card||DT.u.isText(e.target))return;
@@ -3663,7 +4119,7 @@
       if (!e.target.closest("#editor")) return;
       const t = e.target, ed = t.closest("[data-ed]")?.dataset.ed, g = G(), s = S();
       const reset = t.closest("[data-cast-zoom-reset]"); if (reset) return setCastZoom(reset.closest("[data-cast-zoom]"), CAST_ZOOM.def);
-      if ((t.closest("[data-chip=dur]") && s.rules?.duration) ||
+      if (
           (t.closest("[data-chip=size]") && s.rules?.picture)) return DT.views.seriesSettings("defaults");
       if (t.closest("[data-chip=dur]")) return durPop(t.closest("[data-chip]"));
       if (t.closest("[data-chip=size]")) return sizePop(t.closest("[data-chip]"));
@@ -4122,24 +4578,33 @@
     const g = G(), room = KIND[kind].max - g.refs[kind].length;
     if (use && room <= 0) { DT.toast(`这一段的${KIND[kind].name}已满 ${KIND[kind].max} 个`); return; }
     let items;
+    const before=new Set(DT.data.library[kind]);
     if (DT.live) {
       DT.toast(`正在上传 ${files.length} 个${KIND[kind].name}…`, { ms: 30000 });
       items = await DT.sync.addFiles(kind, files);
       if (kind === "audio") await Promise.all(items.map((it) => DT.sync.audioDuration(it)));
     } else {
-      items = files.map((f) => {
+      items=[];
+      for(const f of files){
+        const demoDigest=kind!=="video"&&crypto.subtle&&f.size<=16777216?
+          Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",await f.arrayBuffer()))).join("."):null;
+        const found=demoDigest&&DT.data.library[kind].find(x=>!x.orphan&&x.demoDigest===demoDigest);
+        if(found){if(!items.includes(found))items.push(found);continue}
         const id = DT.u.uid(kind[0]), url = URL.createObjectURL(f), name = f.name.replace(/\.\w+$/, "");
         const it = kind === "image" ? { id, name, src: url, purpose: "未设置", note: "" }
           : kind === "video" ? { id, name, src: url, poster: "", dur: 4, pool: "投放池", hasAudio: true, purpose: "未设置", note: "" }
           : { id, name, src: url, dur: 6, purpose: "未设置", note: "" };
+        it.demoDigest=demoDigest;
         DT.data.library[kind].push(it);
-        return it;
-      });
+        items.push(it);
+      }
     }
     if (!items.length) return;
     const added = use && G() === g ? includeRefs(g, items.map((it) => [kind, it])) : 0;
     if (!added) render();
-    DT.toast(added ? `已上传并加入 ${added} 个${KIND[kind].name}` : `已上传 ${items.length} 个${KIND[kind].name}到素材库`);
+    const reused=kind==="video"?0:items.filter(it=>before.has(it)).length;
+    DT.toast(reused>0?`新增 ${items.length-reused} 项 · 复用 ${reused} 项${added?" · 加入本段 "+added+" 项":""}`:added ? `已上传并加入 ${added} 个${KIND[kind].name}` : `已上传 ${items.length} 个${KIND[kind].name}到素材库`);
+    return items;
   }
 
   function linkMenu(anchor) {

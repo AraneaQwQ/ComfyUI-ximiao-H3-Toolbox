@@ -1,34 +1,23 @@
-/* 导演台：离线使用 / 在线访问 悬浮胶囊与登录弹窗 */
-.h3r-fab {
-  position: fixed;
-  right: 14px;
-  bottom: 14px;
-  z-index: 9990;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  height: 36px;
-  padding: 0 13px;
-  border: 0;
-  border-radius: 999px;
-  background: #212328;
-  color: #eef1f6;
-  font: 600 12px/1 "HarmonyOS Sans SC", "Segoe UI", "Microsoft YaHei UI", sans-serif;
-  box-shadow: 0 0 0 1px rgba(255,255,255,.10), 0 8px 24px rgba(0,0,0,.45);
-  cursor: pointer;
+/* 远程访问与登录弹窗 */
+.h3r-status.btn { flex: none; gap: 6px; color: var(--text-2); }
+.h3r-status .pi { display: none; }
+@media (max-width: 1280px) {
+  .h3r-status.btn { position: relative; width: var(--h-sm); padding: 0; justify-content: center; }
+  .h3r-status .h3r-label { display: none; }
+  .h3r-status .pi { display: inline-block; }
+  .h3r-status .h3r-dot { position: absolute; top: 2px; right: 2px; width: 7px; height: 7px; }
 }
-.h3r-fab:hover { background: #2b2e34; }
 .h3r-dot {
   width: 8px;
   height: 8px;
   border-radius: 50%;
   background: #8c97aa;
 }
-.h3r-fab.is-on .h3r-dot {
+.h3r-status.is-on .h3r-dot {
   background: #3fc8b4;
   box-shadow: 0 0 8px #3fc8b4;
 }
-.h3r-fab.is-wait .h3r-dot {
+.h3r-status.is-wait .h3r-dot {
   background: #e8b24f;
 }
 

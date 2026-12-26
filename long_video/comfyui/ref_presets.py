@@ -316,6 +316,9 @@ def match_director_asset(body):
                 or not isinstance(filename,str) or not 0 < len(filename) <= 512):
             raise ValueError("文件校验信息无效")
         origin = ["upload", filename]
+    if body.get("independent") is True and src == project:
+        import uuid
+        origin.append(uuid.uuid4().hex)
     seed = json.dumps([kind, project, bool(src), origin, digest], ensure_ascii=True)
     card = "dt43-" + hashlib.sha256(seed.encode()).hexdigest()[:56]
     target = read_reference_project(kind, project)

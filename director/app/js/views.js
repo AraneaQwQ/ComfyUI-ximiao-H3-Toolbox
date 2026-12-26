@@ -957,7 +957,7 @@
       const jobs = DT.data.jobs.filter((j) => j.series === s.id);
       body.querySelector(".q-list").innerHTML = jobs.length ? jobs.map((j) => {
         const g = M.seg(s, j.seg), live = j.state === "running" && DT.live ? DT.sync.liveInfo(j.seg) : null;
-        const note = live ? live.text : j.note;
+        const note = live ? live.text : DT.desk.refineWait(s,j)||j.note;
         const act = j.raw?.state === "unconfirmed" ? `<span>${j.raw.prompt_id ? `<button class="icon-btn sm" data-check="${j.id}" aria-label="重新核对" data-tip="重新核对，不会重新生成"><i class="pi pi-search"></i></button>` : ""}<button class="icon-btn sm" data-release="${j.id}" aria-label="停止核对" data-tip="停止核对"><i class="pi pi-times"></i></button></span>`
           : j.state === "running" || j.state === "waiting" ? `<button class="icon-btn sm" data-qc="${j.id}" data-tip="取消"><i class="pi pi-times"></i></button>`
           : ["failed", "blocked", "cancelled"].includes(j.state) ? `<button class="icon-btn sm" data-qr="${j.id}" data-tip="按原配置重试"><i class="pi pi-refresh"></i></button>` : "<span></span>";
@@ -1310,7 +1310,7 @@
       ["生成", [["Ctrl+Enter", "出草稿"], ["Ctrl+Shift+Enter", "直接出精修"], ["Alt+D", "新版本"], ["Ctrl+Alt+Enter", "全部生成"]]],
       ["提示词", [["Ctrl+D", "添加 / 取消对白结构"], ["@", "引用素材"], ["#", "插入对白"]]],
       ["编排", [["Alt+N", "新建段"], ["Alt+L", "切换接续"], ["F2", "重命名"], ["Delete", "删除所选"], ["Ctrl+Z / Ctrl+Y", "撤销 / 重做"]]],
-      ["导航", [["Alt+1 / 2", "编排 / 总览"], ["Alt+3", "整理素材库"], ["Alt+[ / ]", "段落栏 / 检查器"], ["Alt+,", "剧集设置"], ["↑ / ↓", "切换段落"], ["Enter", "展开牌堆"], ["Ctrl+F", "搜索"], ["Shift+F10", "右键菜单"], ["Ctrl+/", "打开快捷键一览"], ["Esc", "关闭 / 返回"]]],
+      ["导航", [["Alt+1 / 2", "编排 / 总览"], ["Alt+3", "素材中心"], ["Alt+[ / ]", "段落栏 / 检查器"], ["Alt+,", "剧集设置"], ["↑ / ↓", "切换段落"], ["Enter", "展开牌堆"], ["Ctrl+F", "搜索"], ["Shift+F10", "右键菜单"], ["Ctrl+/", "打开快捷键一览"], ["Esc", "关闭 / 返回"]]],
       ["播放器", [["Space", "播放 / 暂停"], [", / .", "上一帧 / 下一帧"], ["← / →", "后退 / 前进 1 秒"], ["S", "截帧"]]],
     ];
     const kbd = (k) => k.split(" / ").map((x) => x.split("+").map((y) => `<kbd class="key">${esc(y)}</kbd>`).join("<i>+</i>")).join("<i>/</i>");

@@ -117,6 +117,16 @@ window.DT = window.DT || {};
     DT.data.library = next;
     DT.data.libraryProject = project;
   }
+  async function refreshReferenceProject(project,owner) {
+    const valid=()=>cur()===owner && DT.data.libraryProject===project;
+    if(!valid())throw Error("素材项目已切换");
+    for(const k of ["image","audio"]){
+      if(libTimers.has(JSON.stringify([project,k]))&&!await saveLibrary(k,true))
+        throw Error("素材信息尚未保存，请重试");
+      if(!valid())throw Error("素材项目已切换");
+    }
+    await loadLibrary(project,owner);
+  }
   async function reloadLibrary() {
     if (!DT.data.libraryProject) return;
     try { await loadLibrary(DT.data.libraryProject, cur()); DT.desk?.render?.(); }
@@ -161,7 +171,7 @@ window.DT = window.DT || {};
     if(imports.has(preset)) throw Error("同类素材正在保存，请稍后重试");
     imports.add(preset);
     try {
-      const req={kind,project,revision:preset.revision};
+      const req={kind,project,revision:preset.revision,independent:extra.independent===true};
       if(source){
         const r=await api.refs(kind,source.project);
         const index=r.references.findIndex(x=>fileKey(x)===source.item.id);
@@ -183,6 +193,11 @@ window.DT = window.DT || {};
       if(known)return known;
       const reuse=match.reuse==null?null:preset.entries[match.reuse];
       if(match.reuse!=null&&!reuse)throw Error("复用目标已变化，请刷新");
+      if(reuse&&!extra.independent){
+        const original=library[kind].find(it=>!it.orphan&&it.id===fileKey(reuse));
+        if(!original)throw Error("复用目标已变化，请刷新");
+        return original;
+      }
       const location=reuse||source?.item.entry||await api.uploadMedia(kind,project,file);
       if(!current())return null;
       const e={filename:location.filename,subfolder:location.subfolder||"",type:location.type||"input",
@@ -245,7 +260,7 @@ window.DT = window.DT || {};
           ...(patch.purpose === undefined ? {} : { purpose: purposeCode(kind, patch.purpose) }),
           ...(patch.note === undefined ? {} : { note: patch.note }) };
       });
-      if (remove) await api.referenceChange({ action: "detach", project, kind, ids, review: impact.review });
+      if (remove) await api.referenceChange({ action: "detach", project, kind, ids, keepers:impact.keepers, review: impact.review });
       else await api.saveRefs(kind, project, next, r.revision);
       if (local && cur() === owner && DT.data.libraryProject === project) for (const it of DT.data.library[kind].filter((x) => selected.has(x.id))) {
         if (remove) it.orphan = true; else Object.assign(it, patch);
@@ -432,7 +447,7 @@ window.DT = window.DT || {};
     const scenes = new Map(board.scenes.map((sc) => [sc.id, { id: sc.id, title: sc.title, folded: !!fold.get(sc.id), segments: [] }]));
     for (const shot of board.shots) {
       const g = { id: shot.id, title: shot.title, after: shot.after, cover: shot.take, prompt: shot.prompt, notes: shot.note || "",
-        seconds: shot.seconds ?? defaults.seconds, settings: {}, follow: !!shot.follow_reference, lang: shot.lang || "auto",
+        seconds: shot.seconds ?? defaults.seconds, localSeconds: shot.duration_override, settings: {}, follow: !!shot.follow_reference, lang: shot.lang || "auto",
         steps: shot.steps && (shot.steps.first || shot.steps.second) ? [shot.steps.first ?? wfSteps[0], shot.steps.second ?? wfSteps[1]] : null,
         refs: refsFromDoc(shot.references), bench: benchFromDoc(shot.references), loras: lorasFrom(shot.loras) };
       Object.assign(g.settings, settingsFrom({ ratio: shot.ratio, orientation: shot.orientation, megapixels: shot.megapixels, upscale: shot.upscale, custom_width: shot.custom_width, custom_height: shot.custom_height }));
@@ -482,7 +497,7 @@ window.DT = window.DT || {};
       shots: s.acts.flatMap((a) => a.scenes.flatMap((sc) => sc.segments.map((g) => {
         const all = { ...s.defaults, ...g.settings };
         const out = { id: g.id, title: g.title || "", scene: sc.id, prompt: g.prompt || "", note: g.notes || "", after: g.after || null, take: g.cover || null,
-          seconds: g.seconds, follow_reference: !!g.follow, loras: lorasTo(g.loras), references: docFromRefs(g.refs, g.bench,false,library), ...settingsTo(g.settings, all) };
+          seconds: g.seconds, ...(g.localSeconds!=null?{duration_override:g.localSeconds}:{}), follow_reference: !!g.follow, loras: lorasTo(g.loras), references: docFromRefs(g.refs, g.bench,false,library), ...settingsTo(g.settings, all) };
         if (g.steps) out.steps = { first: g.steps[0], second: g.steps[1] };
         if (g.lang && g.lang !== "auto") out.lang = g.lang;
         if (Number.isSafeInteger(g.seed) && g.seed >= 0) out.seed = g.seed;
@@ -1253,7 +1268,7 @@ window.DT = window.DT || {};
   DT.sync = {
     recovery, recoveryCard, recoveryLabel, commitImport,
     live, boot, open, close, flush, touch, save, refreshBoard, refreshJobs, reload, books, summaryOf, loadShelf, loadWorkflows, loadProjects,
-    seriesFrom, boardFrom, docFromRefs, refsFromDoc, benchFromDoc, loadLibrary, readLibrary, readKind, loadReferenceProjects, collectedItem, collectItem, renameItem, noteItem, editLibrary, addFiles, audioDuration, saveLibrary,
+    seriesFrom, boardFrom, docFromRefs, refsFromDoc, benchFromDoc, refreshReferenceProject, loadLibrary, readLibrary, readKind, loadReferenceProjects, collectedItem, collectItem, copyCard:(kind,item)=>importCard(kind,DT.data.libraryProject,{project:DT.data.libraryProject,item},null,{independent:true,name:item.name.slice(0,54)+" 副本"}), renameItem, noteItem, editLibrary, addFiles, audioDuration, saveLibrary,
     enqueue, cancelSeg, retryJob, retrySeg, line, deleteCard, ensureRecord, liveInfo, diagnostics, reconnect, pv, jobOf, indicator, wfFrom, PENDING, CODES,
   };
 })();

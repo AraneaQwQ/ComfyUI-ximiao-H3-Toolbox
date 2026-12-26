@@ -39,6 +39,7 @@
         <aside class="insp" id="insp" aria-label="检查器"></aside>
       </div>
       <div class="fullview" id="fullview" hidden></div>`;
+    DT.mountRemote?.(d);
     renderQueue();
     renderSide();
     DT.editor.render();
@@ -1103,16 +1104,27 @@
     const s = S(), g = cur(), el = $("#insp");
     if (!el || !g) return;
     resetSideFoldBeforeRender("right", el);
+    const player = el.querySelector("#inspPlayer");
+    const video = player?.querySelector(".player video");
+    const sameSegment = video && player.dataset.series === s.id && player.dataset.segment === g.id;
+    // A background job can change the cover while the viewer is playing or parked on a frame.
+    if (passive && sameSegment && (!video.paused || video.currentTime > 0 || video.seeking)) {
+      const viewed = M.card(s,el.dataset.card);
+      if (viewed?.seg === g.id && viewed.video === player.dataset.source && !viewed.virtual && !viewed.missing &&
+          (g.job === "running" || g.cover !== viewed.id)) {
+        ui.inspect = viewed.id;
+        ui.previewDuringRun = g.id;
+      }
+    }
     const pinned = pinnedVersion(s,g);
     if (ui.previewDuringRun && !pinned) ui.inspect = ui.previewDuringRun = null;
     const st0 = M.status(s, g);
     const showLive = st0 === "running" && !ui.inspect;
     const inspected=(curS=s,curG=g)=>{ const curC=M.card(curS,ui.inspect); return (curC && curC.seg===curG.id ? curC : null) || M.cover(curS,curG) || M.allTakes(curS,curG).filter(canAdopt).at(-1) || M.allTakes(curS,curG).find(v=>!v.virtual) || null; };
     const c = showLive ? null : inspected();
-    const player = el.querySelector("#inspPlayer");
-    const keep = passive && pinned && player?.dataset.source === pinned.video &&
-      el.dataset.card === pinned.id && player.querySelector(".player video") &&
-      (!DT.live || pinned._rec || pinned._recError);
+    const keep = sameSegment && ui.pmode !== "compare" && ui.pmode !== "ab" &&
+      c?.video && !c.virtual && !c.missing && el.dataset.card === c.id &&
+      player.dataset.source === c.video && !video.error;
     if (!keep) el.querySelectorAll(".player").forEach(p => p._player?.destroy());
     el.querySelectorAll(".vc").forEach(v => v._compare?.destroy());
     clearLive(el.querySelector("#livePanel"));
@@ -1143,8 +1155,8 @@
     if (c.virtual) { el.innerHTML = `${head}<div class="insp-body" id="inspBody">${versionStrip(s,g,c)}<div class="insp-empty">${c.pending ? `<i class="pi pi-clock"></i><p>这张卡还在生成</p>` : failHtml(s, g)}</div></div>${rail}`; el.dataset.card = ""; return; }
     if (DT.live && !c._rec && !c.missing) {
       if (!c._recError) {
-        el.innerHTML = `${head}<div class="insp-body" id="inspBody">${versionStrip(s,g,c)}<div class="insp-player"><div class="skel" style="aspect-ratio:${c.size1 ? `${c.size1[1]}/${c.size1[0]}` : "9/16"}"></div></div><div class="skel skel-line"></div><div class="skel skel-block"></div></div>${rail}`;
-        el.dataset.card = "";
+        if (!keep) el.innerHTML = `${head}<div class="insp-body" id="inspBody">${versionStrip(s,g,c)}<div class="insp-player"><div class="skel" style="aspect-ratio:${c.size1 ? `${c.size1[1]}/${c.size1[0]}` : "9/16"}"></div></div><div class="skel skel-line"></div><div class="skel skel-block"></div></div>${rail}`;
+        if (!keep) el.dataset.card = "";
         const want = c.id;
         DT.sync.ensureRecord(c).then(() => { if ($("#insp") && cur()?.id===g.id && inspected(S(), cur())?.id === want) renderInspector(); });
         return;
@@ -1280,7 +1292,7 @@
         ${inputs || skipped.length ? `<details data-fold data-open="false"><summary>本次输入</summary><div class="fold-body ir-kvs" hidden>${inputs}${skipped.length ? kv("未出场", skipped.map(r => r.name || r.filename || r.segment_id).join("、")) : ""}</div></details>` : ""}
         </div></div></details>
       <div class="insp-acts">
-        ${DT.sync.recoveryCard(c) ? DT.sync.recoveryLabel(DT.sync.recoveryCard(c)) : c.pending ? `<span class="t3"><i class="pi pi-spinner pi-spin"></i> 正在精修</span>` : cover ? (c.stage === "draft" ? `<button class="btn is-primary" data-cact="refine"><i class="pi pi-sparkles"></i>精修</button>` : "") : !M.stack(s,g).includes(c) && canAdopt(c) ? `<button class="btn is-primary" data-cact="cover" ${g.job?"disabled":""}><i class="pi pi-check"></i>采纳历史版本…</button>` : ""}
+        ${DT.sync.recoveryCard(c) ? DT.sync.recoveryLabel(DT.sync.recoveryCard(c)) : c.pending ? (g.job==="queued" ? `<span class="t3"><i class="pi pi-clock"></i> ${refineWait(s,DT.data.jobs.find(j=>j.series===s.id&&j.seg===g.id&&j.state==="waiting"))||"精修已排队"}</span>` : '<span class="t3"><i class="pi pi-spinner pi-spin"></i> 正在精修</span>') : cover ? (c.stage === "draft" ? `<button class="btn is-primary" data-cact="refine"><i class="pi pi-sparkles"></i>精修</button>` : "") : !M.stack(s,g).includes(c) && canAdopt(c) ? `<button class="btn is-primary" data-cact="cover" ${g.job?"disabled":""}><i class="pi pi-check"></i>采纳历史版本…</button>` : ""}
         ${!cover && c.stage === "draft" && !c.pending && !c.imported && M.stack(s,g).includes(c) ? `<button class="btn" data-cact="refine">精修</button>` : ""}
         <button class="btn" data-cact="load" data-tip="把这张卡的提示词、出场、LoRA 和画面参数填回编辑区">用这张的参数</button>
         <button class="icon-btn" data-cact="more" data-tip="更多"><i class="pi pi-ellipsis-h"></i></button></div>
@@ -1327,7 +1339,7 @@
       $("#inspPlayer").append(v.el);
     } else if (c.video) {
       const p = DT.player.create({ src: c.video, poster: DT.u.img(c), context: { segTitle: g.title, stage: c.stage } });
-      $("#inspPlayer").dataset.source = c.video;
+      Object.assign($("#inspPlayer").dataset, { source:c.video, series:s.id, segment:g.id });
       $("#inspPlayer").append(p.el);
     }
     el.dataset.card = c.id;
@@ -1514,6 +1526,7 @@
       { label: many ? `出草稿（${n} 段）` : "出草稿", icon: "pi-image", kbd: "Ctrl+Enter", run: () => (many || [id]).forEach((x) => DT.editor.generate("draft", x, null, { silent: !!many })) },
       { label: many ? `直接出精修（${n} 段）` : "直接出精修", icon: "pi-bolt", kbd: "Ctrl+Shift+Enter", run: () => (many || [id]).forEach((x) => DT.editor.generate("full", x, null, { silent: !!many })) },
       "-",
+      ...(!many?[{ label:"从此段向后精修…", icon:"pi-sparkles", run:()=>refineChain(g) }]:[]),
       { label: "从文件夹导入…", icon:"pi-folder-open", disabled:!!many, run:()=>DT.ingest.pick(id) },
       { label: "在后面新建段", icon: "pi-plus", kbd: "Alt+N", run: () => addSeg(id) },
       { label: "重命名", icon: "pi-pencil", kbd: "F2", disabled: !!many, run: () => { if (S().ui.seg !== id) selectSeg(id); setTimeout(() => { const i = $("#editor .ed-title input"); i?.focus(); i?.select(); }, 20); } },
@@ -1536,6 +1549,7 @@
     DT.menu.atElement([
       { label: "全部出草稿（按顺序）", icon: "pi-image", checked: p.batchKind !== "full", run: () => { set("batchKind", "draft"); batchGenerate(); } },
       { label: "全部直接出精修（按顺序）", icon: "pi-bolt", checked: p.batchKind === "full", run: () => { set("batchKind", "full"); batchGenerate(); } },
+      { label: "从此段向后精修…", icon:"pi-sparkles", run:()=>refineChain(cur()) },
       { label: "用当前提示词重跑精修", icon: "pi-refresh", run: () => batchGenerate({ rerun: true }) },
       "-",
       { label: "范围：全部段", checked: scope === "all", run: () => set("batchScope", "all") },
@@ -1590,17 +1604,43 @@
     return {plan:run.map(({g,action})=>({shot:g.id,action})), skipped:skip.map(([g,reason])=>({shot:g.id,reason})), conflicts};
   }
 
-  async function batchGenerate() {
+  function refineWait(s,j){
+    const raw=j?.raw||j;
+    if(j?.state!=="waiting"||raw.action!=="refine"||raw.state!=="waiting")return "";
+    const upstream=DT.data.jobs.find(x=>x.series===s.id&&raw.depends_on?.includes(x.id)&&["running","waiting"].includes(x.state));
+    const g=upstream&&M.seg(s,upstream.seg);
+    return g?"等待第 "+M.no(s,g)+" 段精修完成":"";
+  }
+
+  async function refineChain(g, cardId=null, seed=null) {
+    const s=S(), all=M.segments(s), at=all.indexOf(g);
+    if(at<0)return;
+    if(DT.live && (!s.workflow || !DT.data.workflows.some(w=>w.id===s.workflow)))return DT.toast("请先在剧集设置中选择工作流 API");
+    const shots=cardId?[g.id]:all.slice(at).map(x=>x.id);
+    const req={batch:true,action:"refine",shots,clip_id:cardId,seed};
+    const result=DT.live?await DT.sync.enqueue({...req,preview:true}):DT.demoRefine(s,req,true);
+    if(!result||S()!==s)return;
+    if(cardId && !result.plan.length)return DT.toast(result.skipped[0]?.reason||"没有可精修的草稿");
+    if(!cardId||result.plan.length>1)return batchGenerate({req,result,start:at+1});
+    const done=DT.live?await DT.sync.enqueue({...req,expected:result.plan}):DT.demoRefine(s,req,false);
+    if(!done||S()!==s)return;
+    refresh();
+    const parent=result.plan[0].parent;
+    DT.toast(parent && done.jobs[0]?.depends_on?.length?
+      `已排队，等待第 ${M.no(s,M.seg(s,parent))} 段精修完成`:"已加入队列：精修");
+  }
+
+  async function batchGenerate(chain=null) {
     const s=S(), p=DT.data.prefs, scope=p.batchScope || "all", w=M.where(s,cur().id);
     const kind=p.batchKind==="full"?"full":"draft", name=kind==="full"?"全部直接出精修":"全部出草稿";
     const pool=scope==="act"?w.act.scenes.flatMap(x=>x.segments):scope==="scene"?w.scene.segments:null;
-    const base={batch:true,action:kind,...(pool?{shots:pool.map(g=>g.id)}:{})};
+    const base=chain?.req||{batch:true,action:kind,...(pool?{shots:pool.map(g=>g.id)}:{})};
     const no=id=>M.no(s,M.seg(s,id));
     let selected=null, seq=0;
     DT.recentKeys?.setConfirming(true);
     const ok=await new Promise(resolve=>DT.dialog.open({
-      title:name, width:460, icon:kind==="full"?"pi-bolt":"pi-image", tone:"info",
-      body:'<div class="motion-switch" role="group" aria-label="生成方式"><button aria-pressed="true">仅补充缺失</button><button aria-pressed="false">全部重新生成</button></div><div data-batch-plan aria-live="polite" style="margin-top:var(--s3);overflow-wrap:anywhere"></div>',
+      title:chain?"补精修":name, width:460, icon:chain?"pi-sparkles":kind==="full"?"pi-bolt":"pi-image", tone:"info",
+      body:chain?'<div data-batch-plan aria-live="polite"></div>':'<div class="motion-switch" role="group" aria-label="生成方式"><button aria-pressed="true">仅补充缺失</button><button aria-pressed="false">全部重新生成</button></div><div data-batch-plan aria-live="polite" style="margin-top:var(--s3);overflow-wrap:anywhere"></div>',
       buttons:[{label:"核对中…",kind:"primary",value:true,risky:true,disabled:true},{label:"取消",value:false,default:true}],
       onClose(v){
         seq++;
@@ -1617,7 +1657,7 @@
           title.textContent=name; output.textContent="正在核对段落…";
           switches.forEach((b,i)=>b.setAttribute("aria-pressed",String(!!i===redo)));
           let pre;
-          try { pre=DT.live ? await DT.sync.enqueue({...req,preview:true}) : demoBatch(s,kind,scope,redo); }
+          try { pre=chain?.result || (DT.live ? await DT.sync.enqueue({...req,preview:true}) : demoBatch(s,kind,scope,redo)); }
           catch { pre=null; }
           if(turn!==seq || S()!==s) return;
           if(!pre){
@@ -1626,6 +1666,18 @@
           const {plan,skipped,conflicts=[]}=pre, n=plan.length;
           const why={}; skipped.forEach(x=>(why[x.reason] ||= []).push(no(x.shot)));
           const rows=Object.entries(why).map(([r,ns])=>`<li><span style="white-space:normal">第 ${ranges(ns)} 段</span><em>${esc(r)}</em></li>`).join("");
+          if(chain){
+            const upstream=plan.filter(x=>!base.shots.includes(x.shot)).map(x=>no(x.shot));
+            const included=plan.filter(x=>base.shots.includes(x.shot)).map(x=>no(x.shot)).sort((a,b)=>a-b);
+            title.textContent=base.clip_id?"先精修上游并排队？":"从第 "+chain.start+" 段向后精修";
+            output.innerHTML=(n?`<p class="dlg-text">第 ${ranges(included)} 段只补精修，不重新出草稿。</p>`:'<p class="dlg-text">没有可补精修的草稿。</p>')+
+              (upstream.length?`<p class="dlg-text">需先补精修上游第 ${ranges(upstream)} 段，已计入排队总数。</p>`:"")+
+              (n?'<p class="t3">接续段等待对应版本精修完成。上游失败或取消时，依赖它的段落会被阻塞。</p>':"")+
+              (rows?`<div class="dlg-label">跳过 ${skipped.length} 段</div><ul class="dlg-reasons">${rows}</ul>`:"");
+            submit.disabled=!n;submit.textContent=n?`排队 ${n} 段`:"没有可排队段落";
+            if(n)selected={req:{...base,expected:plan},plan};
+            return;
+          }
           const refine=plan.filter(x=>x.action==="refine").length;
           const skipDraft=plan.filter(x=>x.skip_draft_decode).map(x=>no(x.shot));
           const c=conflicts[0];
@@ -1650,7 +1702,9 @@
       if(!r) return;
       refresh(); count=r.jobs.length;
     }else{
-      ok.plan.forEach(x=>DT.editor.generate(x.action,x.shot,x.action==="refine"?M.seg(s,x.shot).cover:null,{silent:true}));
+      if(chain){
+        if(!DT.demoRefine(s,ok.req,false))return;
+      }else ok.plan.forEach(x=>DT.editor.generate(x.action,x.shot,x.action==="refine"?M.seg(s,x.shot).cover:null,{silent:true}));
       renderQueue();
     }
     DT.toast(`已排队 ${count} 段`,{action:{label:"查看队列",run:()=>DT.views.queue($("#desk .queue"))}});
@@ -2225,7 +2279,7 @@
     if (e.altKey && !e.ctrlKey) {
       if (k === "1") { setView("edit"); return true; }
       if (k === "2") { setView("board"); return true; }
-      if (k === "3") { DT.reference.manage(S()); return true; }
+      if (k === "3") { if(g)DT.editor.castDialog("image");else DT.reference.manage(S()); return true; }
       if (e.key === "[") { toggleSide("left"); return true; }
       if (e.key === "]") { toggleSide("right"); return true; }
       if (e.key === ",") { DT.views.seriesSettings(); return true; }
@@ -2263,5 +2317,5 @@
     return false;
   }
 
-  DT.desk = { pickRange,paintBatch,cancelBatch,linkMenu,changeLinks,cardMenu, routeMenu, packClips, render, bind, key, refresh, redraw, redrawStatus, paintLive, renderSide, renderInspector, renderQueue, selectSeg, setView, openStack, pickCover, segMenu, setLink, ui, STATUS, markSaved, hlPrompt, cardAction };
+  DT.desk = { refineWait, refineChain, pickRange,paintBatch,cancelBatch,linkMenu,changeLinks,cardMenu, routeMenu, packClips, render, bind, key, refresh, redraw, redrawStatus, paintLive, renderSide, renderInspector, renderQueue, selectSeg, setView, openStack, pickCover, segMenu, setLink, ui, STATUS, markSaved, hlPrompt, cardAction };
 })();

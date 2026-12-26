@@ -39,6 +39,7 @@ window.DT = window.DT || {};
     ApiError,
     view, thumb,
     referenceChange: data => post(BASE + "/reference-change", data),
+    duplicates: (project,kind) => post(BASE + "/reference-duplicates",{project,kind}),
     referenceImpact: (project, kind, ids) => post(BASE + "/reference-impact", {project, kind, ids}),
     importPreview: project => post(BASE+"/clip-import",{project}),
     boards: () => get(`${BASE}/boards`),
@@ -72,6 +73,7 @@ window.DT = window.DT || {};
     loras: () => get("/models/loras"),
     clipProjects: () => get("/amiaomiao_h3/clip_bin/projects?asset_kind=stage_dual"),
     openClipProject: (project) => post("/amiaomiao_h3/clip_bin/project/open", { project }),
+    openAssetFolder: (scope,project) => post("/amiaomiao_h3/lvm/project/open", {scope,project}),
     refProjects: (scope) => get(`/amiaomiao_h3/lvm/projects?scope=${scope}`),
     matchAsset: (body, stream) => stream
       ? post("/amiaomiao_h3/lvm/ref_presets/match?" + q(body), stream.slice(0, stream.size, "application/octet-stream"))

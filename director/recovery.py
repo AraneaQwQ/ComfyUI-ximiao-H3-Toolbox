@@ -40,6 +40,28 @@ def fingerprint(lib, kind, name, row):
     return list(result)
 
 
+def duplicates(data, root, lib):
+    from collections import Counter, defaultdict
+    kind, name = data["kind"], data["project"]
+    journal(root, kind, name, lib)
+    checked(Path(lib.preset_path(kind, name)))
+    catalog = lib.read_reference_project(kind, name)
+    rows = catalog["references"]
+    counts = Counter(map(key, rows))
+    groups = defaultdict(list)
+    skipped = 0
+    for row in rows:
+        try:
+            if counts[key(row)] != 1:
+                skipped += 1
+                continue
+            groups[tuple(fingerprint(lib, kind, name, row))].append(key(row))
+        except (Conflict, OSError, ValueError, KeyError):
+            skipped += 1
+    return dict(groups=[ids for ids in groups.values() if len(ids) > 1],
+                skipped=skipped, revision=catalog["revision"])
+
+
 def read_stack(path):
     try:
         items = load(path)
@@ -85,6 +107,20 @@ def change(data, root, lib, **sources):
             if catalog["revision"] != review["revision"]:
                 raise Conflict("素材库已变化，请重新核对")
             ids = set(data["ids"])
+            if "keepers" in data:
+                keepers = data["keepers"]
+                by_id = {key(row): row for row in rows}
+                if (not isinstance(keepers, dict) or set(keepers) != ids
+                        or not ids <= by_id.keys()
+                        or any(not isinstance(v, str) or v in ids or v not in by_id for v in keepers.values())):
+                    raise Conflict("保留项已变化，请重新查重")
+                involved = ids.union(keepers.values())
+                if sum(key(row) in involved for row in rows) != len(involved):
+                    raise Conflict("素材标识重复，请刷新")
+                verified = {i: fingerprint(lib, kind, name, by_id[i])
+                            for i in ids.union(keepers.values())}
+                if any(stamps[i] != verified[i] or verified[i] != verified[v] for i, v in keepers.items()):
+                    raise Conflict("文件内容已变化，请重新查重")
             removed, remaining = [], []
             for i, row in enumerate(rows):
                 if key(row) in ids:

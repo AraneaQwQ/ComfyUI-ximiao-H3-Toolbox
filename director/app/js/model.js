@@ -131,6 +131,7 @@
     duration(s,g) {
       const rule=s.rules?.duration;
       if(!rule)return {seconds:g.seconds,label:""};
+      if(g.localSeconds!=null)return {seconds:g.localSeconds,label:"本段"};
       const {kind,slot,seconds}=rule;
       if(kind==="fixed")return {seconds,label:"全剧固定"};
       const ref=g.refs?.[kind]?.[slot-1];
