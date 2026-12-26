@@ -2010,7 +2010,7 @@
     const $p = q => root.querySelector(q);
     function row(key,v) {
       const [name,min,max,step,unit] = spec[key];
-      const label=!g&&key==="seconds"&&s.rules?.duration&&duration().kind!=="fixed"?"备用时长":name;
+      const label=!g&&key==="seconds"&&(!s.rules?.duration||duration().kind!=="fixed")?(s.rules?.duration?"备用时长":"默认时长"):name;
       const limit = key==="seconds" ? (+v>15 ? 30 : 15) : Math.min(max,Math.max(key==="megapixels"?2:3,Math.ceil(v)));
       return `<div class="b3-num"><span>${label}</span>
         <input type="range" aria-label="${label}滑杆" data-range="${key}" min="${min}" max="${limit}" step="${step}" value="${v}">
@@ -2024,11 +2024,12 @@
       const segments=!g&&rule?M.segments(s):[];
       const count=segments.filter(x=>x.localSeconds!=null).length;
       const timing=`<div class="b3-top"><b>时长</b>${toggle("duration","时长")}</div>
-        ${rule?`<div class="b3-top"><select class="field" aria-label="时长来源" data-source-rule>
-          ${[["fixed","固定时长"],["video","跟随视频"],["audio","跟随音频"]].map(([k,n])=>`<option value="${k}" ${kind===k?"selected":""}>${n}</option>`).join("")}</select>
-          ${kind==="fixed"?"":`<select class="field" aria-label="跟随对象" data-slot-rule>${[1,2,3].map(i=>`<option value="${i}" ${rule.slot===i?"selected":""}>${kind==="video"?"Video":"Audio"} ${i}</option>`).join("")}</select>`}</div>`:""}
+        ${rule?`<div class="duration-mode"><div class="seg" role="group" aria-label="时长来源">
+          <button type="button" data-duration-mode="fixed" aria-pressed="${kind==="fixed"}">手动时长</button>
+          <button type="button" data-duration-mode="video" aria-pressed="${kind==="video"}">跟随视频</button>
+        </div>${kind==="video"?`<select class="field" aria-label="跟随对象" data-slot-rule>${[1,2,3].map(i=>`<option value="${i}" ${rule.slot===i?"selected":""}>视频 ${i}</option>`).join("")}</select>`:""}</div>`:""}
         ${row("seconds",v.seconds)}
-        <div class="t3">${rule?(kind==="fixed"?"在段落中调整时长，可单独设置该段。":"按每段出场顺序跟随，缺少对应素材时使用备用时长。音频按裁切范围计算。"):"未开启覆盖时，这里设置新建独立段的默认时长。"}</div>
+        <div class="t3">${!rule?"仅用于新建独立段，已有段落不变。":kind==="fixed"?"可在段落中单独调整时长。":kind==="video"?`跟随每段的第 ${rule.slot} 个出场视频，缺少时使用备用时长。`:`旧项目正跟随音频 ${rule.slot}。切换后无法在此重新选择音频。`}</div>
         ${count?`<div class="b3-top"><span class="t3">${segments.length-count} 段跟随全剧 · ${count} 段单独设置</span><button type="button" class="btn is-ghost sm" data-reset-duration>全部恢复跟随</button></div>`:""}
         <div class="b3-top"><b>画面参数</b>${toggle("picture","画面")}</div>`;
       root.innerHTML=`${g?"":timing}<div class="b3-top"><b>画幅</b><div class="seg" aria-label="方向">${["横","竖"].map(o=>`<button type="button" data-o="${o}" aria-pressed="${!locked&&v.orientation===o}" ${locked?'disabled':''}>${o}屏</button>`).join("")}</div></div>
@@ -2079,6 +2080,15 @@
     root.addEventListener("click",async e=>{
       const b=e.target.closest("button");
       if(!b||b.disabled)return;
+      if(!g&&b.hasAttribute("data-duration-mode")){
+        const rule=s.rules?.duration, mode=b.dataset.durationMode;
+        if(!rule||mode===rule.kind)return;
+        touch("修改全剧时长来源");
+        rule.kind=mode;rule.slot=1;
+        update(true);
+        $p(`[data-duration-mode="${mode}"]`)?.focus({preventScroll:true});
+        return;
+      }
       if(!g&&b.hasAttribute("data-reset-duration")){
         const local=M.segments(s).filter(x=>x.localSeconds!=null);
         if(!local.length||!await DT.confirm({title:`让 ${local.length} 段重新跟随全剧时长？`,body:"将清除这些段落单独设置的时长。已生成的视频不受影响。",ok:"恢复跟随"}))return;
@@ -2156,20 +2166,18 @@
         }
         return;
       }
-      if(!g && input.matches("[data-rule],[data-source-rule],[data-slot-rule]")){
+      if(!g && input.matches("[data-rule],[data-slot-rule]")){
         touch("修改剧集全局覆盖");
         const rules=s.rules ||= {}, key=input.dataset.rule;
         if(key){
           if(!input.checked)delete rules[key];
           else rules[key]=key==="steps"?workflowSteps(s):key==="ref_size"?refDefaults(s):key==="picture"?M.pictureSnapshot(s.defaults):{kind:"fixed",slot:1,seconds:s.defaults.seconds};
-        }else if(input.hasAttribute("data-source-rule")){
-          rules.duration.kind=input.value;rules.duration.slot=1;
         }else rules.duration.slot=+input.value;
         target=picture();
         update(true);
         if(key==="steps"&&rules.steps)$p(".steps-global").scrollIntoView({block:"start"});
         if(key==="ref_size"&&rules.ref_size)$p(".ref-global").scrollIntoView({block:"start"});
-        $p(key?'[data-rule="'+key+'"]':input.hasAttribute("data-source-rule")?"[data-source-rule]":"[data-slot-rule]")?.focus({preventScroll:true});
+        $p(key?'[data-rule="'+key+'"]':"[data-slot-rule]")?.focus({preventScroll:true});
         return;
       }
       if(g&&e.target.hasAttribute("data-picture-scope")){

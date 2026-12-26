@@ -36,7 +36,7 @@
     const head = st.source === "workflows" ? "工作流 API" : st.source === "recent" ? "最近" : "全部剧集";
     root.innerHTML = `
       <header class="sh-bar">
-        <div class="sh-brand"><i class="pi pi-video"></i><span>导演台</span></div>
+        <div class="sh-brand"><i class="pi pi-video"></i><span>阿喵喵导演台</span></div>
         <div class="sh-tools">
           ${st.source === "workflows" ? "" : `
           <div class="seg" role="group" aria-label="视图">

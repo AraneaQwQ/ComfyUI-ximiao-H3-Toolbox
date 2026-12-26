@@ -6,7 +6,7 @@ const open = () => window.open(new URL(URL_PATH, location.origin).href, "ximiao-
 
 app.registerExtension({
   name: "ximiao.H3.DirectorLauncher",
-  commands: [{ id: "ximiao.h3.openDirector", label: "打开 H3 导演台", icon: "pi pi-video", function: open }],
+  commands: [{ id: "ximiao.h3.openDirector", label: "打开阿喵喵导演台", icon: "pi pi-video", function: open }],
   menuCommands: [{ path: ["阿喵喵 H3"], commands: ["ximiao.h3.openDirector"] }],
-  actionBarButtons: [{ icon: "pi pi-video", label: "H3 导演台", tooltip: "在新标签页打开 Ximiao H3 导演台", onClick: open }],
+  actionBarButtons: [{ icon: "pi pi-video", label: "阿喵喵导演台", tooltip: "打开阿喵喵导演台（新标签页）", onClick: open }],
 });

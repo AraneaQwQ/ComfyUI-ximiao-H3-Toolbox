@@ -58,7 +58,7 @@
     $("#desk").hidden = true; $("#desk").innerHTML = "";
     $("#shelf").hidden = false;
     DT.model.current = null;
-    document.title = "导演台";
+    document.title = "阿喵喵导演台";
 
     DT.shelf.render();
     $("#shelf .sh-main")?.focus();

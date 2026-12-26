@@ -13,7 +13,7 @@
     d.innerHTML = `
       <header class="tb">
         <div class="tb-l">
-          <button class="btn is-ghost tb-back" data-act="shelf" data-tip="返回书架"><i class="pi pi-angle-left"></i>书架</button>
+          <button class="btn is-ghost tb-back" data-act="shelf" data-tip="返回书架 · 阿喵喵导演台"><i class="pi pi-angle-left"></i><span class="tb-brand">阿喵喵导演台 · </span>书架</button>
           <button class="tb-title" data-act="settings" data-tip="剧集设置" data-kbd="Alt+,">${s.creationMode==="motion"?"动作迁移 · ":""}${esc(s.title)}</button>
           <span class="tb-saved" id="saved" data-tip="已保存"><i class="pi pi-check"></i><span class="tb-label">已保存</span></span>
         </div>
@@ -45,7 +45,7 @@
     DT.editor.render();
     renderInspector();
     if (ui.view !== "edit") DT.views.open(ui.view);
-    document.title = `${s.title} — 导演台`;
+    document.title = `${s.title} — 阿喵喵导演台`;
     bind.fit?.();
     moveViewThumb(false);
   }

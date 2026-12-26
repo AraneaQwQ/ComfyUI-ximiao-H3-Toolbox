@@ -1324,7 +1324,7 @@
           : rows.length ? rows.map((r) => `<div class="key-row"><span>${esc(r.label)}${r.n > 1 ? ` <span class="t3">×${r.n}</span>` : ""}</span><span class="key-k">${kbd(r.combo)}</span></div>`).join("")
           : `<p class="t3">还没有记录</p>`}</section>`;
     };
-    const dlg = DT.dialog.open({ resize:"keys",title: "快捷键", width: 640, body: `<div class="keys">${recentHtml()}${groups.map(([name, rows]) => `<section><h4>${name}</h4>${rows.map(([k, v]) => `<div class="key-row"><span>${v}</span><span class="key-k">${kbd(k)}</span></div>`).join("")}</section>`).join("")}</div>` });
+    const dlg = DT.dialog.open({ resize:"keys",title: "快捷键", sub:"阿喵喵导演台", width: 640, body: `<div class="keys">${recentHtml()}${groups.map(([name, rows]) => `<section><h4>${name}</h4>${rows.map(([k, v]) => `<div class="key-row"><span>${v}</span><span class="key-k">${kbd(k)}</span></div>`).join("")}</section>`).join("")}</div>` });
     dlg.body.addEventListener("change", (e) => {
       if (!e.target.matches("[data-recent-on]")) return;
       RK?.setOn(e.target.checked);

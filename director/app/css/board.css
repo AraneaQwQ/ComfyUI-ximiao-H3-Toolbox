@@ -31,7 +31,9 @@
   .tb .tb-label { display: none; }
   .tb .btn.has-label-drop { width: var(--h-sm); padding: 0; justify-content: center; }
 }
-.tb-back { padding: 0 8px 0 4px; }
+.tb-brand { display:none }
+@media(min-width:1440px){.tb-brand{display:inline;white-space:nowrap}}
+.tb-back { white-space:nowrap; flex-shrink:0; padding: 0 8px 0 4px; }
 .tb-title { min-width: 0; max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; height: var(--h-sm); padding: 0 8px; border: 0; border-radius: var(--r-btn); background: transparent; font-size: var(--f15); font-weight: 700; }
 .tb-title:hover { background: rgba(var(--tone), .06); }
 .tb-saved { display: inline-flex; align-items: center; gap: 5px; font-size: var(--f12); color: var(--text-3); white-space: nowrap; transition: opacity .2s; }
@@ -2733,3 +2735,8 @@ kbd.key { display: inline-grid; place-items: center; min-width: 22px; height: 22
 .castwb .cd-right{overflow:auto}
 .castwb .cd-right .cd-lib{min-height:142px}
 .castwb .cd-lib-item:focus-visible{outline:2px solid var(--accent)}
+
+.duration-mode{display:grid;grid-template-columns:minmax(0,300px) 86px;gap:8px;align-items:center;min-height:38px}
+.duration-mode .seg{display:grid;grid-template-columns:1fr 1fr}
+.duration-mode .seg button{padding-inline:3px;justify-content:center;white-space:nowrap}
+.duration-mode select.field{width:100%;min-width:0;padding-inline:5px}

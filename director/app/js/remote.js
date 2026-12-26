@@ -73,7 +73,7 @@
   function render() {
     if (state.logged_in) {
       card.innerHTML = `
-        <div class="h3r-head"><span class="h3r-title">访问模式</span><button class="h3r-close" id="h3rClose">×</button></div>
+        <div class="h3r-head"><span class="h3r-title">阿喵喵导演台 · 访问模式</span><button class="h3r-close" id="h3rClose">×</button></div>
         <div class="h3r-info">
           <div>当前账号：<b>${escape(state.username || "-")}</b></div>
           <div>隧道状态：<b>${state.enabled ? (state.connected ? "● 已上线" : "○ 连接中…") : "○ 离线使用中"}</b></div>
@@ -90,7 +90,7 @@
     }
 
     card.innerHTML = `
-      <div class="h3r-head"><span class="h3r-title">开启在线访问</span><button class="h3r-close" id="h3rClose">×</button></div>
+      <div class="h3r-head"><span class="h3r-title">阿喵喵导演台 · 开启在线访问</span><button class="h3r-close" id="h3rClose">×</button></div>
       <div class="h3r-seg">
         <button id="h3rMLogin" class="${authMode === "login" ? "on" : ""}">登录账号</button>
         <button id="h3rMReg" class="${authMode === "register" ? "on" : ""}">注册码开号</button>

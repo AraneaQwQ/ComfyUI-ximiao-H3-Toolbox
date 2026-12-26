@@ -1,10 +1,10 @@
-# Ximiao H3 Toolbox · 导演台
+# 阿喵喵导演台 · Ximiao H3 Toolbox
 
 在 ComfyUI 里用 MiniMax H3 做多镜头视频。先用工作流调好模型和采样，再到导演台里按幕、场、段安排镜头，逐段试草稿、挑版本、做精修，最后预览和拼接成片。
 
-**导演台 v1.0.0-beta.24** · [安装与更新](#安装) · [示例工作流](workflows/) · [反馈问题](https://github.com/AraneaQwQ/ComfyUI-ximiao-H3-Toolbox/issues)
+**阿喵喵导演台 v1.0.0-beta.25** · [安装与更新](#安装) · [示例工作流](workflows/) · [反馈问题](https://github.com/AraneaQwQ/ComfyUI-ximiao-H3-Toolbox/issues)
 
-[beta.24 素材中心与查重复用 更新说明及安装包](https://github.com/AraneaQwQ/ComfyUI-ximiao-H3-Toolbox/releases/tag/v1.0.0-beta.24)
+[beta.25 时长设置优化 更新说明及安装包](https://github.com/AraneaQwQ/ComfyUI-ximiao-H3-Toolbox/releases/tag/v1.0.0-beta.25)
 
 段落栏和检查器现在可以在同一位置反复展开和收起。
 
@@ -15,7 +15,7 @@
 ## 第一次打开导演台
 
 1. 在 ComfyUI 里跑通一份兼容的 H3 工作流，导出 **API 格式的 JSON**。仓库里的普通工作流 JSON 供画布打开，导入导演台前请先在画布中导出 API 格式。
-2. 从「阿喵喵 H3 → 打开 H3 导演台」进入。也可以在当前 ComfyUI 地址后加上 `/amiaomiao_h3/director/app/`。第一次打开时书架为空，属于正常现象。
+2. 从「阿喵喵 H3 → 打开阿喵喵导演台」进入。也可以在当前 ComfyUI 地址后加上 `/amiaomiao_h3/director/app/`。第一次打开时书架为空，属于正常现象。
 3. 导入工作流 API，新建剧集。先用一个短镜头验证提示词、参考素材和草稿，选好版本后再做精修。
 
 ## 两种常用做法
