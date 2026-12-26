@@ -555,6 +555,7 @@ button.lr-name:hover > span { text-decoration: underline; text-decoration-color:
 .insp-id h3 { margin-right: 2px; font-size: var(--f17); font-weight: 700; }
 .ir-src { display: grid; gap: 4px; padding: 8px 10px; border-radius: var(--r-card); background: var(--group); box-shadow: var(--mat-group); }
 .ir-kv { display: grid; grid-template-columns: 56px minmax(0, 1fr); align-items: baseline; gap: var(--s2); font-size: var(--f12); }
+.ir-kv > [data-act="new-version"] { grid-column: 2; justify-self: start; }
 .ir-kv > span:first-child { color: var(--text-3); }
 .ir-kv > span:last-child { word-break: break-all; }
 .ir-kv > span .icon-btn { vertical-align: middle; margin-left: 2px; }

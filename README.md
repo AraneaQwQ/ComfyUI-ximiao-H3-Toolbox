@@ -2,9 +2,9 @@
 
 在 ComfyUI 里用 MiniMax H3 做多镜头视频。先用工作流调好模型和采样，再到导演台里按幕、场、段安排镜头，逐段试草稿、挑版本、做精修，最后预览和拼接成片。
 
-**阿喵喵导演台 v1.0.0-beta.26** · [安装与更新](#安装) · [示例工作流](workflows/) · [反馈问题](https://github.com/AraneaQwQ/ComfyUI-ximiao-H3-Toolbox/issues)
+**阿喵喵导演台 v1.0.0-beta.27** · [安装与更新](#安装) · [示例工作流](workflows/) · [反馈问题](https://github.com/AraneaQwQ/ComfyUI-ximiao-H3-Toolbox/issues)
 
-[beta.26 渲染卡片实时预览 更新说明及安装包](https://github.com/AraneaQwQ/ComfyUI-ximiao-H3-Toolbox/releases/tag/v1.0.0-beta.26)
+[beta.27 检查器按钮布局修复 更新说明及安装包](https://github.com/AraneaQwQ/ComfyUI-ximiao-H3-Toolbox/releases/tag/v1.0.0-beta.27)
 
 段落栏和检查器现在可以在同一位置反复展开和收起。
 
