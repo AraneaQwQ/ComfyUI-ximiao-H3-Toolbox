@@ -65,6 +65,31 @@ def _seconds(value, field):
     return number
 
 
+def _clean_crop(value, index):
+    if value is None or value == "":
+        return None
+    if not isinstance(value, dict):
+        raise ValueError(f"图片卡片 {index + 1} 的裁切参数格式错误。")
+    vals = {}
+    for key in ("x", "y", "w", "h"):
+        raw = value.get(key)
+        if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+            raise ValueError(f"图片卡片 {index + 1} 的裁切参数 {key} 必须是数字。")
+        num = float(raw)
+        if not math.isfinite(num):
+            raise ValueError(f"图片卡片 {index + 1} 的裁切参数 {key} 无效。")
+        vals[key] = num
+    x = max(0.0, min(1.0, vals["x"]))
+    y = max(0.0, min(1.0, vals["y"]))
+    w = max(0.0, min(1.0 - x, vals["w"]))
+    h = max(0.0, min(1.0 - y, vals["h"]))
+    if w <= 1e-6 or h <= 1e-6:
+        raise ValueError(f"图片卡片 {index + 1} 的裁切区域为空。")
+    if x <= 1e-4 and y <= 1e-4 and w >= 1.0 - 1e-4 and h >= 1.0 - 1e-4:
+        return None
+    return {"x": round(x, 6), "y": round(y, 6), "w": round(w, 6), "h": round(h, 6)}
+
+
 def _file_entry(raw, index, kind):
     if not isinstance(raw, dict):
         raise ValueError(f"{kind} 卡片 {index + 1} 格式错误。")
@@ -87,6 +112,10 @@ def _file_entry(raw, index, kind):
         if duration < 0:
             raise ValueError(f"音频卡片 {index + 1} 的时长不能为负数。")
         entry["start"], entry["duration"] = start, duration
+    elif kind == "image":
+        crop = _clean_crop(raw.get("crop"), index)
+        if crop is not None:
+            entry["crop"] = crop
     return entry
 
 

@@ -92,8 +92,25 @@ export function normalizeEntry(item, index = 0) {
         const trim = normalizeTrim(raw.start, raw.duration);
         if (trim.start) entry.start = trim.start;
         if (trim.duration) entry.duration = trim.duration;
+    } else if (mediaKind(name) === "image") {
+        const crop = normalizeCrop(raw.crop);
+        if (crop) entry.crop = crop;
     }
     return entry;
+}
+
+export function normalizeCrop(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const x0 = Number(raw.x), y0 = Number(raw.y), w0 = Number(raw.w), h0 = Number(raw.h);
+    if (![x0, y0, w0, h0].every(Number.isFinite)) return null;
+    const x = Math.max(0, Math.min(1, x0));
+    const y = Math.max(0, Math.min(1, y0));
+    const w = Math.max(0, Math.min(1 - x, w0));
+    const h = Math.max(0, Math.min(1 - y, h0));
+    if (w <= 1e-6 || h <= 1e-6) return null;
+    if (x <= 1e-4 && y <= 1e-4 && w >= 1 - 1e-4 && h >= 1 - 1e-4) return null;
+    const r = v => Math.round(v * 1e6) / 1e6;
+    return { x: r(x), y: r(y), w: r(w), h: r(h) };
 }
 
 // --- Trim: seconds, and the same rules as ComfyUI's own TrimAudioDuration ---
@@ -192,6 +209,8 @@ export function serializeMedia(entries) {
         // the exact bytes it had before trim existed.
         if (Number(entry.start)) item.start = Number(entry.start);
         if (Number(entry.duration)) item.duration = Number(entry.duration);
+        const crop = normalizeCrop(entry.crop);
+        if (crop) item.crop = crop;
         return item;
     }));
 }

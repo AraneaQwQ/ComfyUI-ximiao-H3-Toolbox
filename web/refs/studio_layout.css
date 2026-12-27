@@ -20,6 +20,15 @@
     gap: 6px 10px;
     padding: 8px 11px;
 }
+.ahr .h3-studio .h3-tools-sub {
+    flex: 1 0 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+    min-width: 0;
+}
 .ahr .h3-studio .h3-zoom {
     flex: 0 1 196px;
     min-width: 0;
@@ -64,7 +73,7 @@
 @container (max-width: 510px) {
     .ahr .h3-studio .hub-img-row { grid-template-columns: 18px 60px minmax(0, 1fr); }
     .ahr .h3-studio .hub-row-acts { grid-column: 1 / -1; justify-content: flex-end; }
-    .ahr .h3-studio .hub-stage-tip { display: none; }
+    .ahr .h3-studio .hub-stage-tip:not(.is-image) { display: none; }
 }
 @container (max-width: 700px) {
     .ahr:is(.ahv3-builder,.ahr-hub,.ahc-picker) > .h3-studio:is(.ahv3-split,.hub-split,.ahc-split) {

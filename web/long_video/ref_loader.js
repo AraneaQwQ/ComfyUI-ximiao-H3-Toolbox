@@ -25,6 +25,11 @@ import {
     syncSavedEntryPaths,
 } from "../refs/ref_storage_sync.js";
 import {
+    attachThumbCropOverlay,
+    cropPixelSize,
+    openImageCropPreview,
+} from "../refs/image_crop_preview.js";
+import {
     MAX_REF_AUDIOS, MAX_REF_IMAGES, addEntries, applyPreset, audioInfoLine,
     isSkipped, mediaKey, mediaKind, parseMedia, pickPresetEntries, removeEntry,
     replaceEntry, resolveTrim, restoreAll, serializeMedia, sizeLine, slotName,
@@ -33,8 +38,8 @@ import {
 
 try {
     const sheets = [
-        ["amiaomiao-h3-refs-style", "../refs/refs.css?v=20261207c"],
-        ["amiaomiao-h3-ui-theme-style", "../refs/ui_theme.css?v=20261207a"],
+        ["amiaomiao-h3-refs-style", "../refs/refs.css?v=20261227c"],
+        ["amiaomiao-h3-ui-theme-style", "../refs/ui_theme.css?v=20261227a"],
         ["amiaomiao-amiao-h3ref-styles", "./ref_loader.css?v=20261127y"],
     ];
     for (const [styleId, path] of sheets) {
@@ -909,6 +914,10 @@ class RefLoaderPanel {
             const tip = el("span", "hub-stage-tip", "划选裁切 · 拖两边滑块微调 · 双击重置");
             tip.title = "在波形上按住拖选裁切区间；裁切后可拖动左右滑块微调或平移，双击重置全长";
             left.append(tip);
+        } else if (this.spec.kind === "image") {
+            const tip = el("span", "hub-stage-tip is-image", "点击图片可放大预览并裁切");
+            tip.title = "点击任意图片可放大预览，点击右上角「裁切」可进行非破坏性局部裁切（保留原图）";
+            left.append(tip);
         }
 
         const right = el("div", "hub-stage-actions");
@@ -1065,7 +1074,7 @@ class RefLoaderPanel {
 
         const preview = () => {
             if (Date.now() < this.suppressPreviewUntil) return;
-            this.openPreview(this.viewUrl(entry), entry.label || entry.filename, legacyFallbackViewUrl(p => this.url(p), entry));
+            this.openPreview(entry, deckIndex);
         };
 
         // Band 1: Top Nameplate Bar
@@ -1102,6 +1111,7 @@ class RefLoaderPanel {
             legacyFallbackUrl: legacyFallbackViewUrl(p => this.url(p), entry),
         });
         media.append(image);
+        attachThumbCropOverlay(media, image, entry.crop);
         media.addEventListener("click", preview);
         this.bindPointerDrag(media, node, entry, deckIndex, parked, "grid");
 
@@ -1157,7 +1167,7 @@ class RefLoaderPanel {
 
         const preview = () => {
             if (Date.now() < this.suppressPreviewUntil) return;
-            this.openPreview(this.viewUrl(entry), entry.label || entry.filename, legacyFallbackViewUrl(p => this.url(p), entry));
+            this.openPreview(entry, deckIndex);
         };
 
         const grip = el("div", "hub-row-grip", "⋮⋮");
@@ -1176,6 +1186,7 @@ class RefLoaderPanel {
             legacyFallbackUrl: legacyFallbackViewUrl(p => this.url(p), entry),
         });
         thumb.append(image, el("span", `hub-row-badge${parked ? " is-off" : ""}`, shortTag));
+        attachThumbCropOverlay(thumb, image, entry.crop, { compact: true });
         thumb.addEventListener("click", preview);
 
         const fields = el("div", "hub-row-fields");
@@ -1277,13 +1288,20 @@ class RefLoaderPanel {
             setDim(source.error);
             return;
         }
-        const plan = await this.loadPlan(source, this.currentMegapixels(), this.currentUpscale());
+        const effective = cropPixelSize(source.width, source.height, entry.crop);
+        const cropped = Boolean(entry.crop && effective && (effective[0] !== source.width || effective[1] !== source.height));
+        const planSource = cropped ? { width: effective[0], height: effective[1] } : source;
+        const plan = await this.loadPlan(planSource, this.currentMegapixels(), this.currentUpscale());
         if (at !== this.generation || this.disposed) return;
         if (plan?.error) {
             setDim(plan.error);
             return;
         }
-        setDim(sizeLine({ source, plan }), sizeLine({ source, plan, full: true }));
+        const shortText = cropped ? `裁切 ${sizeLine({ source: planSource, plan })}` : sizeLine({ source, plan });
+        const fullTip = cropped
+            ? `原图：${source.width}×${source.height}\n裁切：${planSource.width}×${planSource.height}\n${sizeLine({ source: planSource, plan, full: true })}`
+            : sizeLine({ source, plan, full: true });
+        setDim(shortText, fullTip);
     }
 
     refreshAllImageSizes() {
@@ -2761,32 +2779,39 @@ class RefLoaderPanel {
     }
 
     // ---------- Lightbox Preview ----------
-    openPreview(src, title, fallbackSrc = "") {
+    openPreview(entry, deckIndex) {
         this.closePreview();
-        const overlay = el("div", "ahr-preview");
-        const frame = el("div", "ahr-preview-frame");
-        const head = el("div", "ahr-preview-head");
-        head.append(el("span", "", title || ""), iconButton("times", "关闭", () => this.closePreview()));
-        const img = el("img");
-        img.src = src;
-        if (fallbackSrc) {
-            img.addEventListener("error", () => {
-                if (!img.dataset.fallback) {
-                    img.dataset.fallback = "1";
-                    img.src = fallbackSrc;
-                }
-            });
-        }
-        frame.append(head, img);
-        overlay.append(frame);
-        overlay.addEventListener("click", event => { if (event.target === overlay) this.closePreview(); });
-        this.previewEscape = event => { if (event.key === "Escape") this.closePreview(); };
-        document.addEventListener("keydown", this.previewEscape);
-        document.body.append(overlay);
-        this.preview = overlay;
+        const session = openImageCropPreview({
+            src: this.viewUrl(entry),
+            title: entry.label || entry.filename,
+            fallbackSrc: legacyFallbackViewUrl(p => this.url(p), entry),
+            crop: entry.crop || null,
+            onSave: nextCrop => {
+                const current = this.entries[deckIndex];
+                if (!current) return;
+                const updated = { ...current };
+                if (nextCrop) updated.crop = nextCrop;
+                else delete updated.crop;
+                this.entries = this.entries.map((item, idx) => (idx === deckIndex ? updated : item));
+                this.commit(true);
+                this.toast(nextCrop ? "已应用裁切（保留原图）" : "已清除裁切，恢复原图");
+            },
+            onClose: () => {
+                if (this.preview === session.overlay) this.preview = null;
+                this.previewClose = null;
+            },
+        });
+        this.preview = session.overlay;
+        this.previewClose = session.close;
     }
 
     closePreview() {
+        if (this.previewClose) {
+            const close = this.previewClose;
+            this.previewClose = null;
+            close();
+            return;
+        }
         this.preview?.remove();
         this.preview = null;
         if (this.previewEscape) {

@@ -28,7 +28,7 @@ from PIL import Image, ImageOps
 import folder_paths
 
 from ..core.ref_media import (
-    MAX_REF_AUDIOS, MAX_REF_IMAGES, active_entries, fill_slots, media_fingerprint,
+    MAX_REF_AUDIOS, MAX_REF_IMAGES, active_entries, crop_pixel_box, fill_slots, media_fingerprint,
     parse_media_list, resolve_media_path, trim_audio, trim_range,
 )
 from ..core.ref_size import (
@@ -79,8 +79,8 @@ def _media_roots() -> dict:
 
 
 def build_image_slot(path: str, megapixels, resampling_method=DEFAULT_RESAMPLE_METHOD,
-                     upscale_small_images=DEFAULT_UPSCALE_SMALL_IMAGES) -> tuple:
-    """Decode one image and scale the whole frame to the planned grid size.
+                     upscale_small_images=DEFAULT_UPSCALE_SMALL_IMAGES, crop=None) -> tuple:
+    """Decode one image, optionally apply non-destructive crop, and scale to the planned grid size.
 
     Returns (tensor, plan, source_size). The tensor is [1, H, W, 3] float32 in
     0..1 - the shape LoadImage produces and the H3 image encoder consumes. Alpha
@@ -99,6 +99,10 @@ def build_image_slot(path: str, megapixels, resampling_method=DEFAULT_RESAMPLE_M
                 "for reference images; resize it before loading it"
             )
         frame = ImageOps.exif_transpose(image) if image.getexif().get(274, 1) in range(2, 9) else image
+        box = crop_pixel_box(frame.width, frame.height, crop)
+        if box is not None:
+            frame = frame.crop(box)
+        effective_source = (frame.width, frame.height)
         plan = plan_reference(frame.width, frame.height, megapixels, upscale_small_images)
         if (frame.width, frame.height) == (plan["width"], plan["height"]):
             # Already on the grid: resampling here would only soften the frame.
@@ -109,7 +113,7 @@ def build_image_slot(path: str, megapixels, resampling_method=DEFAULT_RESAMPLE_M
             rgb = resized.convert("RGB")
 
     array = np.asarray(rgb, dtype=np.float32) / 255.0
-    return torch.from_numpy(array).unsqueeze(0), plan, source
+    return torch.from_numpy(array).unsqueeze(0), plan, effective_source
 
 
 def build_audio_slot(path: str, start: float = 0.0, duration: float = 0.0) -> dict:
@@ -220,7 +224,7 @@ class H3ImageReferenceLoader(io.ComfyNode):
 
         def build(entry):
             path = resolve_media_path(roots, entry)
-            tensor, plan, source = build_image_slot(path, megapixels, method, upscale)
+            tensor, plan, source = build_image_slot(path, megapixels, method, upscale, crop=entry.get("crop"))
             logger.info("[H3 Ref Loader] ref_image %s: %dx%d -> %dx%d (%.3f MP, %s, %s, area err %.1f%%, ratio err %.1f%%)",
                         entry["filename"], source[0], source[1], plan["width"], plan["height"],
                         plan["actual_megapixels"], plan["mode"], method,

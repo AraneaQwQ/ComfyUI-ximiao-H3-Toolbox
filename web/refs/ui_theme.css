@@ -52,6 +52,8 @@ html[data-amiaomiao-h3-large-buttons] .ahc-picker .ahc-unit-field { height: 36px
 html[data-amiaomiao-h3-large-buttons] .ahl-overlay .ahl-order-btn { height: auto; min-height: 34px; font-size: calc(13px * var(--h3-font-scale, 1)); }
 html[data-amiaomiao-h3-large-buttons] .ahl-overlay .ahc-copy-btn { min-height: 28px; padding: 0 9px; font-size: calc(12px * var(--h3-font-scale, 1)); }
 html[data-amiaomiao-h3-large-buttons] .ahl-overlay .ahc-tab-btn { min-height: 34px; font-size: calc(13px * var(--h3-font-scale, 1)); }
+html[data-amiaomiao-h3-large-buttons] .ahr-preview .ahr-preview-btn { min-height: 36px; height: 36px; font-size: calc(13.5px * var(--h3-font-scale, 1)); }
+html[data-amiaomiao-h3-large-buttons] .ahr-preview .ahr-preview-head .ahr-icon-btn { width: 36px; height: 36px; min-height: 36px; min-inline-size: 36px; }
 html[data-amiaomiao-h3-large-buttons] :is(.ahr, .ahl-overlay, .ahr-preview) :is(.ahr-icon-btn, .ahl-icon-btn) { min-inline-size: 42px; }
 html[data-amiaomiao-h3-large-buttons] .ahr .ahr-card-tools :is(.ahr-btn, .ahr-icon-btn) { min-height: 46px; }
 html[data-amiaomiao-h3-large-buttons] .ahr .ahr-card-tools .ahr-icon-btn { min-inline-size: 46px; }

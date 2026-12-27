@@ -106,6 +106,20 @@ export function soundtrackLabels(doc) {
 const listKey = kind => kind + "s";
 const clean = (value, limit) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, limit);
 
+export function normalizeCrop(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const x0 = Number(raw.x), y0 = Number(raw.y), w0 = Number(raw.w), h0 = Number(raw.h);
+    if (![x0, y0, w0, h0].every(Number.isFinite)) return null;
+    const x = Math.max(0, Math.min(1, x0));
+    const y = Math.max(0, Math.min(1, y0));
+    const w = Math.max(0, Math.min(1 - x, w0));
+    const h = Math.max(0, Math.min(1 - y, h0));
+    if (w <= 1e-6 || h <= 1e-6) return null;
+    if (x <= 1e-4 && y <= 1e-4 && w >= 1 - 1e-4 && h >= 1 - 1e-4) return null;
+    const r = v => Math.round(v * 1e6) / 1e6;
+    return { x: r(x), y: r(y), w: r(w), h: r(h) };
+}
+
 export function parseDocument(raw) {
     let data = raw;
     if (typeof raw === "string") {
@@ -115,11 +129,19 @@ export function parseDocument(raw) {
     const doc = emptyDocument();
     for (const kind of ["image", "audio", "video"]) {
         const rows = Array.isArray(data[listKey(kind)]) ? data[listKey(kind)] : [];
-        doc[listKey(kind)] = rows.filter(row => row && typeof row === "object").map(row => ({
-            ...row, id: String(row.id || newId(kind)), name: clean(row.name, 60),
-            purpose: PURPOSES[kind].some(([value]) => value === row.purpose) ? row.purpose : "",
-            note: String(row.note ?? "").slice(0, 400), skip: !!row.skip,
-        }));
+        doc[listKey(kind)] = rows.filter(row => row && typeof row === "object").map(row => {
+            const card = {
+                ...row, id: String(row.id || newId(kind)), name: clean(row.name, 60),
+                purpose: PURPOSES[kind].some(([value]) => value === row.purpose) ? row.purpose : "",
+                note: String(row.note ?? "").slice(0, 400), skip: !!row.skip,
+            };
+            if (kind === "image") {
+                const crop = normalizeCrop(row.crop);
+                if (crop) card.crop = crop;
+                else delete card.crop;
+            }
+            return card;
+        });
     }
     doc.ui = { ...(data.ui && typeof data.ui === "object" ? data.ui : {}) };
     doc.ui.page = normalizePage(doc.ui.page);
@@ -323,6 +345,9 @@ export function toPresetEntries(doc, kind) {
         if (kind === "audio") {
             if (Number(card.start)) entry.start = Number(card.start);
             if (Number(card.duration)) entry.duration = Number(card.duration);
+        } else if (kind === "image") {
+            const crop = normalizeCrop(card.crop);
+            if (crop) entry.crop = crop;
         }
         return entry;
     });
@@ -355,6 +380,10 @@ export function fromPresetEntries(doc, kind, entries, sameProject = false) {
             purpose: PURPOSES[kind].some(([value]) => value === raw.purpose) ? raw.purpose : "",
             note: typeof raw.note === "string" ? raw.note.slice(0, 400) : "", skip };
         if (kind === "audio") Object.assign(card, { start: Number(raw.start) || 0, duration: Number(raw.duration) || 0 });
+        else if (kind === "image") {
+            const crop = normalizeCrop(raw.crop);
+            if (crop) card.crop = crop;
+        }
         cards.push(card);
     }
     doc[kind + "s"] = cards;

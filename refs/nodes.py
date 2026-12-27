@@ -116,7 +116,7 @@ def build_bundle(doc, target_megapixels=0.25, resampling_method="Lanczos", upsca
         if row["kind"] == "image":
             path = ref_media.resolve_media_path(roots, card)
             tensor, plan, _source = ref_nodes.build_image_slot(
-                path, target_megapixels, resampling_method, upscale_small_images)
+                path, target_megapixels, resampling_method, upscale_small_images, crop=card.get("crop"))
             images.append(tensor)
             summary.append({"id": card["id"], "label": row["label"], "size": [plan["width"], plan["height"]]})
         elif row["kind"] == "audio":
@@ -228,7 +228,7 @@ class H3ReferenceHub(io.ComfyNode):
             if card["skip"]:
                 continue
             digest.update(repr((card["filename"], card["subfolder"], card["type"],
-                                card.get("start"), card.get("duration"))).encode())
+                                card.get("start"), card.get("duration"), card.get("crop"))).encode())
             try:
                 stat = os.stat(ref_media.resolve_media_path(roots, card))
                 digest.update(f"{stat.st_size}:{stat.st_mtime_ns}".encode())

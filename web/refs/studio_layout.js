@@ -24,14 +24,22 @@ export function studioLayout(root, split, bar, scale) {
         const link = document.createElement("link");
         link.id = "h3-studio-layout";
         link.rel = "stylesheet";
-        link.href = new URL("./studio_layout.css", import.meta.url).href;
+        link.href = new URL("./studio_layout.css?v=20261227a", import.meta.url).href;
         document.head.append(link);
     }
     const memory = state(root);
     split.classList.add("h3-studio");
     bar.classList.add("h3-tools");
     scale.classList.add("h3-zoom");
-    bar.append(scale);
+    const imgTip = bar.querySelector(".hub-stage-tip.is-image");
+    if (imgTip) {
+        const sub = document.createElement("div");
+        sub.className = "h3-tools-sub";
+        sub.append(imgTip, scale);
+        bar.append(sub);
+    } else {
+        bar.append(scale);
+    }
     const grip = document.createElement("div");
     grip.className = "h3-divider";
     grip.tabIndex = 0;

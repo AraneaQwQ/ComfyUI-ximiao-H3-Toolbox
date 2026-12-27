@@ -18,6 +18,11 @@ import {
     retargetProjectEntries,
     syncSavedEntryPaths,
 } from "./ref_storage_sync.js";
+import {
+    attachThumbCropOverlay,
+    cropPixelSize,
+    openImageCropPreview,
+} from "./image_crop_preview.js";
 
 const DEFAULT_PROJECT = "H3_LVM";
 const DRAG_TYPE = "application/x-amiaomiao-ref-card";
@@ -673,6 +678,10 @@ export class RefHubPanel {
         if (kind === "audio") {
             const tip = el("span", "hub-stage-tip", "划选裁切 · 拖两边滑块微调 · 双击重置");
             tip.title = "在波形上按住拖选裁切区间；裁切后可拖动左右两边滑块微调或拖动选区平移，双击重置全长";
+            left.append(tip);
+        } else if (kind === "image") {
+            const tip = el("span", "hub-stage-tip is-image", "点击图片可放大预览并裁切");
+            tip.title = "点击任意图片可放大预览，点击右上角「裁切」可进行非破坏性局部裁切（保留原图）";
             left.append(tip);
         }
 
@@ -1798,9 +1807,7 @@ export class RefHubPanel {
         const info = this.labels.get(card.id);
         const preview = () => {
             if (Date.now() < this.suppressPreviewUntil) return;
-            const primary = this.fileUrl(card);
-            const fallback = legacyFallbackViewUrl(p => this.url(p), card);
-            this.openPreview("image", primary, card.name || card.filename, fallback);
+            this.openImagePreview(card);
         };
 
         // Band 1: Top Nameplate Bar (Drag Badge + Full-Width Name Input)
@@ -1825,6 +1832,7 @@ export class RefHubPanel {
             legacyFallbackUrl: legacyFallbackViewUrl(p => this.url(p), card),
         });
         media.append(image);
+        attachThumbCropOverlay(media, image, card.crop);
         media.addEventListener("click", preview);
         this.bindImagePointerDrag(media, node, card, "grid");
 
@@ -1880,9 +1888,7 @@ export class RefHubPanel {
         const idxInAct = card.skip ? -1 : activeCards.findIndex(item => item.id === card.id);
         const preview = () => {
             if (Date.now() < this.suppressPreviewUntil) return;
-            const primary = this.fileUrl(card);
-            const fallback = legacyFallbackViewUrl(p => this.url(p), card);
-            this.openPreview("image", primary, card.name || card.filename, fallback);
+            this.openImagePreview(card);
         };
 
         const grip = el("div", "hub-row-grip", "⋮⋮");
@@ -1902,6 +1908,7 @@ export class RefHubPanel {
         });
         const badge = el("span", `hub-row-badge${info ? "" : " is-off"}`, this.shortImageBadge(card));
         thumb.append(image, badge);
+        attachThumbCropOverlay(thumb, image, card.crop, { compact: true });
         thumb.addEventListener("click", preview);
 
         const fields = el("div", "hub-row-fields");
@@ -1983,11 +1990,17 @@ export class RefHubPanel {
             }
             return;
         }
-        const out = planImageSize(source[0], source[1], this.settings.get("target_megapixels") ?? 0.25,
+        const effective = cropPixelSize(source[0], source[1], card.crop) || source;
+        const cropped = Boolean(card.crop && (effective[0] !== source[0] || effective[1] !== source[1]));
+        const out = planImageSize(effective[0], effective[1], this.settings.get("target_megapixels") ?? 0.25,
             !!this.settings.get("upscale_small_images"));
-        const same = out && out[0] === source[0] && out[1] === source[1];
-        dim.textContent = !out ? "" : same ? `${out[0]}×${out[1]}` : `${source[0]}×${source[1]} → ${out[0]}×${out[1]}`;
-        dim.title = out ? `文件：${card.filename}\n原图：${source[0]}×${source[1]}\n输出：${out[0]}×${out[1]}（${(out[0] * out[1] / 1e6).toFixed(2)} MP）` : card.filename;
+        const same = out && out[0] === effective[0] && out[1] === effective[1];
+        dim.textContent = !out ? "" : cropped
+            ? (same ? `裁切 ${out[0]}×${out[1]}` : `裁切 ${effective[0]}×${effective[1]} → ${out[0]}×${out[1]}`)
+            : (same ? `${out[0]}×${out[1]}` : `${source[0]}×${source[1]} → ${out[0]}×${out[1]}`);
+        dim.title = out
+            ? `文件：${card.filename}\n原图：${source[0]}×${source[1]}${cropped ? `\n裁切：${effective[0]}×${effective[1]}` : ""}\n输出：${out[0]}×${out[1]}（${(out[0] * out[1] / 1e6).toFixed(2)} MP）`
+            : card.filename;
     }
 
     refreshImageSizes() {
@@ -3643,6 +3656,30 @@ export class RefHubPanel {
     }
 
     // ---------- preview & manifest ----------
+    openImagePreview(card) {
+        this.closePreview();
+        const primary = this.fileUrl(card);
+        const fallback = legacyFallbackViewUrl(p => this.url(p), card);
+        const session = openImageCropPreview({
+            src: primary,
+            title: card.name || card.filename,
+            fallbackSrc: fallback,
+            crop: card.crop || null,
+            onSave: nextCrop => {
+                if (nextCrop) card.crop = nextCrop;
+                else delete card.crop;
+                this.save(true);
+                this.toast(nextCrop ? "已应用裁切（保留原图）" : "已清除裁切，恢复原图");
+            },
+            onClose: () => {
+                if (this.preview === session.overlay) this.preview = null;
+                this.previewClose = null;
+            },
+        });
+        this.preview = session.overlay;
+        this.previewClose = session.close;
+    }
+
     openPreview(kind, src, title, fallbackSrc = "") {
         this.closePreview();
         const overlay = el("div", "ahr-preview");
@@ -3670,6 +3707,12 @@ export class RefHubPanel {
     }
 
     closePreview() {
+        if (this.previewClose) {
+            const close = this.previewClose;
+            this.previewClose = null;
+            close();
+            return;
+        }
         this.preview?.querySelector("video")?.pause();
         this.preview?.remove();
         this.preview = null;
