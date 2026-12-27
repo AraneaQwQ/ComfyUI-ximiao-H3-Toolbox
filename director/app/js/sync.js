@@ -333,7 +333,7 @@ window.DT = window.DT || {};
       if (!row.skip) continue;
       const it = ensureItem(kind, row), purpose = purposeLabel(kind, row.purpose);
       if (out[kind].some((r) => r.id === it.id)) continue;
-      if (kind === "image") out.image.push({ id: it.id, purpose });
+      if (kind === "image") out.image.push({ id: it.id, purpose, ...(row.crop ? {crop:{...row.crop}} : {}) });
       else if (kind === "video") out.video.push({ id: it.id, purpose, audio: !!row.use_audio });
       else { const start = +row.start || 0, d = +row.duration || 0; out.audio.push({ id: it.id, purpose, start, end: d > 0 ? Math.round((start + d) * 100) / 100 : null }); }
     }
@@ -345,7 +345,7 @@ window.DT = window.DT || {};
     for (const [kind, key] of KINDS) for (const row of doc[key] || []) {
       if (row.skip) continue;
       const it = ensureItem(kind, row, historical), purpose = purposeLabel(kind, row.purpose);
-      if (kind === "image") out.image.push({ id: it.id, purpose });
+      if (kind === "image") out.image.push({ id: it.id, purpose, ...(row.crop ? {crop:{...row.crop}} : {}) });
       else if (kind === "video") out.video.push({ id: it.id, purpose, audio: !!row.use_audio });
       else { const start = +row.start || 0, d = +row.duration || 0; out.audio.push({ id: it.id, purpose, start, end: d > 0 ? Math.round((start + d) * 100) / 100 : null }); }
     }
@@ -366,6 +366,7 @@ window.DT = window.DT || {};
       if (parked && r.pinned) row.pinned = true;
       if (kind === "video") Object.assign(row, { source: it.entry.source, project: it.entry.project, segment_id: it.entry.segment_id, key: it.entry.key || "", max_side: it.entry.max_side || 0, use_audio: !!r.audio });
       else Object.assign(row, { filename: it.entry.filename, subfolder: it.entry.subfolder || "", type: it.entry.type || "input" });
+      if (kind === "image" && r.crop) row.crop = {...r.crop};
       if (kind === "audio") { const st = +r.start || 0; Object.assign(row, { start: st, duration: r.end == null ? 0 : Math.max(0, Math.round((r.end - st) * 100) / 100) }); }
       doc[key].push(row);
     }

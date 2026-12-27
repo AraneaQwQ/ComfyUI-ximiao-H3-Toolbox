@@ -709,9 +709,12 @@
       if(!el.querySelector("svg")&&!strip.classList.contains("no-wave"))waveObserver.observe(strip);
     });
   }
-  function imageViewer(items, selected, anchor) {
+  function imageViewer(items, selected, anchor, refs=null, at=-1) {
+    const segment=G();
+    const targets=refs && items.map((it,i)=>({it,r:refs[i],i})).filter(x=>M.availableRef("image",x.it));
+    const cut=targets && h('<button type="button" class="btn sm" data-preview-crop data-tip="仅裁切本段参考图，保留原图">裁切</button>');
     const list=items.filter(x=>M.availableRef("image",x));
-    let index=list.indexOf(selected);
+    let index=targets ? targets.findIndex(x=>x.i===at) : list.indexOf(selected);
     if(index<0)return;
     const body=h(`<div class="m45-view">
       <div class="m45-viewport"><img draggable="false" alt=""><span role="status"></span></div>
@@ -738,6 +741,7 @@
     }
     function show(n){
       index=(n+list.length)%list.length;
+      if(cut)cut.textContent=targets[index].r.crop?"已裁切":"裁切";
       const it=list[index];img.hidden=true;status.textContent="读取原图…";
       body.querySelector(".m45-caption").textContent=`${index+1} / ${list.length}　${it.name}`;
       img.onload=()=>{img.hidden=false;status.textContent="";fit()};
@@ -769,6 +773,31 @@
     d.el.addEventListener("keydown",e=>{
       if(["ArrowLeft","ArrowRight"].includes(e.key)){e.preventDefault();e.stopPropagation();show(index+(e.key==="ArrowLeft"?-1:1));}
     });
+    if(cut){
+      d.el.querySelector(".dlg-x").before(cut);
+      cut.onclick=()=>{
+        const {it,r,i}=targets[index];
+        const dialog=DT.openCrop({
+          src:it.full||it.src,title:it.name,crop:r.crop,
+          onSave(crop){
+            if(G()!==segment || segment.refs.image[i]!==r){
+              dialog.close();
+              return DT.toast("参考图已变化，请重新打开裁切");
+            }
+            if(JSON.stringify(crop||null)!==JSON.stringify(r.crop||null)){
+              touch("裁切参考图");
+              if(crop) r.crop={...crop}; else delete r.crop;
+              cut.textContent=crop?"已裁切":"裁切";refreshCast();refreshFootButtons();changed();
+            }
+            dialog.close();
+          },
+          onClose(){d.el.inert=false;cut.focus({preventScroll:true})}
+        });
+        dialog.overlay.querySelector(".ahr-preview-edit").click();
+        dialog.overlay.querySelector(".ahr-preview-btn.is-primary").focus();
+        d.el.inert=true;
+      };
+    }
     ro.observe(port);show(index);
   }
   function bindMediaCards(d){
@@ -807,7 +836,7 @@
         if(kind==="image"){
           const parent=card.closest(".bench-grid,.cg-items");
           const items=[...parent.querySelectorAll(bench?".bench-tile":".tile")].map(el=>locateMedia(el).it);
-          imageViewer(items,it,btn);
+          imageViewer(items,it,btn,bench?null:G().refs.image,i);
         }else DT.reference.preview("video",it);
       }
       if(op==="sound"){
@@ -2484,7 +2513,7 @@
     });
     body.addEventListener("click", async (e) => {
       const act = e.target.closest("[data-cdt]")?.dataset.cdt; if (!act || G() !== g) return;
-      if (act === "look") { DT.pop.close("replace"); silence(); if(kind==="image")return imageViewer(g.refs.image.map(r=>lib.image.find(x=>x.id===r.id)),it,tile); return k === "audio" ? auditionTrim(ref, it) : DT.reference.preview(k, it); }
+      if (act === "look") { DT.pop.close("replace"); silence(); if(kind==="image")return imageViewer(g.refs.image.map(r=>lib.image.find(x=>x.id===r.id)),it,tile,g.refs.image,g.refs.image.indexOf(ref)); return k === "audio" ? auditionTrim(ref, it) : DT.reference.preview(k, it); }
       const ta = $("#editor .ed-prompt textarea");
       if (act === "insert") {
         const lab = nowLabel(); if (!ta || !caret) return;
@@ -3419,7 +3448,7 @@
       const image = e.target.closest(".cd-row .cd-media.is-image");
       if(image) {
         const rows=g.refs.image.map(r=>DT.data.library.image.find(x=>x.id===r.id));
-        return imageViewer(rows,rows[+image.closest(".cd-row").dataset.i],image);
+        return imageViewer(rows,rows[+image.closest(".cd-row").dataset.i],image,g.refs.image,+image.closest(".cd-row").dataset.i);
       }
       const preview = e.target.closest("[data-video-preview]");
       if (preview) {
