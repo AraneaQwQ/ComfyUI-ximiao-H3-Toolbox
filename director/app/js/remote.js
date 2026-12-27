@@ -5,7 +5,7 @@
     return;
   }
   const escape = value => { const node = document.createElement("span"); node.textContent = value; return node.innerHTML; };
-  const API = "/amiaomiao_h3/director/remote";
+  const API = window.DT.api.route("/amiaomiao_h3/director/remote");
   let state = { enabled: false, connected: false, logged_in: false, username: "", server: "https://h3direct.huibaolinks.com", last_error: "" };
   let busy = false, generation = 0;
   let authMode = "login";

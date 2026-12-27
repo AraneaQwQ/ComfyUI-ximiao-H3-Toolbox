@@ -148,6 +148,11 @@ def register_director_routes():
     state: Dict[str, Runner] = {}
     init_lock = threading.Lock()
 
+    def api_prefix():
+        # Check after ComfyUI has mounted its routes, including on older hosts.
+        return "/api" if any(getattr(r, "canonical", None) == "/api/amiaomiao_h3/director/boards"
+                             for r in server.app.router.resources()) else ""
+
     def runner() -> Runner:
         # Created lazily: the server's address and port are only known after startup.
         with init_lock:
@@ -155,7 +160,7 @@ def register_director_routes():
                 def notify(payload):
                     server.send_sync(EVENT, payload)
                 queue = getattr(server, "prompt_queue", None)
-                client = ComfyClient(_local_url(server), queue_snapshot=getattr(queue, "get_current_queue_volatile", None), prompt_queue=queue)
+                client = ComfyClient(_local_url(server) + api_prefix(), queue_snapshot=getattr(queue, "get_current_queue_volatile", None), prompt_queue=queue)
                 from .records import media_versions
                 state["runner"] = Runner(store, client, load_job_clips, notify, load_selected=load_job_clips,
                                          media_versions=media_versions, model_available=model_available)
@@ -529,18 +534,20 @@ def register_director_routes():
 
     @routes.get(base + "/app")
     async def app_root(request):
-        raise web.HTTPFound(base + "/app/")
+        raise web.HTTPFound(str(request.rel_url.with_path(api_prefix() + base + "/app/").with_query(request.query)))
 
     @routes.get(base + "/app/{path:.*}")
     async def app_file(request):
         rel = request.match_info["path"] or "index.html"
+        if rel == "index.html" and request.path.startswith(base + "/") and api_prefix():
+            raise web.HTTPFound("/api" + str(request.rel_url))
         path = os.path.normpath(os.path.join(APP_DIR, rel))
         if not path.startswith(APP_DIR + os.sep) or not os.path.isfile(path):
             raise web.HTTPNotFound()
         return web.FileResponse(path, headers={"Cache-Control": "no-cache"})
 
     from .remote import install as install_remote
-    install_remote(routes, server.app, lambda: _local_url(server))
+    install_remote(routes, server.app, lambda: _local_url(server) + api_prefix())
 
     # Start the runner once the event loop is serving, so a restart marks stale jobs promptly.
     async def on_startup(app):

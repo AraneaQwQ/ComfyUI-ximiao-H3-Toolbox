@@ -10,13 +10,13 @@
   "theme_color": "#1c1e22",
   "icons": [
     {
-      "src": "/amiaomiao_h3/director/app/assets/icon-192.png",
+      "src": "./assets/icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/amiaomiao_h3/director/app/assets/icon-512.png",
+      "src": "./assets/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"

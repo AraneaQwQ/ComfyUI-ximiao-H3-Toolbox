@@ -3,6 +3,10 @@
 window.DT = window.DT || {};
 (() => {
   const DT = window.DT;
+  // The relay and older hosts serve the original path. Follow the page mount.
+  const prefix = globalThis.location?.pathname?.startsWith("/api/amiaomiao_h3/director/app") ? "/api" : "";
+  const route = path => prefix && typeof path === "string" && /^\/(?:amiaomiao_h3|models|upload|view)(?:[/?]|$)/.test(path)
+    ? prefix + path : path;
   const BASE = "/amiaomiao_h3/director";
 
   class ApiError extends Error {
@@ -14,7 +18,7 @@ window.DT = window.DT || {};
     if (body instanceof FormData || (typeof Blob !== "undefined" && body instanceof Blob)) opts.body = body;
     else if (body !== undefined) { opts.headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(body); }
     let res;
-    try { res = await fetch(path, opts); }
+    try { res = await fetch(route(path), opts); }
     catch { throw new ApiError("连不上 ComfyUI，请确认它还在运行。", 0); }
     if (raw) return res;
     const text = await res.text();
@@ -37,7 +41,7 @@ window.DT = window.DT || {};
 
   DT.api = {
     ApiError,
-    view, thumb,
+    route, view: e => route(view(e)), thumb: e => route(thumb(e)),
     referenceChange: data => post(BASE + "/reference-change", data),
     duplicates: (project,kind) => post(BASE + "/reference-duplicates",{project,kind}),
     referenceImpact: (project, kind, ids) => post(BASE + "/reference-impact", {project, kind, ids}),

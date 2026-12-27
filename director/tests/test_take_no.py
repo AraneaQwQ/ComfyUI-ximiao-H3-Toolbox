@@ -176,7 +176,7 @@ class TakeNumberTests(unittest.TestCase):
 const fs = require("fs"), vm = require("vm");
 const ctx = {
   window: { DT: {
-    api: { view: () => "", thumb: () => "" },
+    api: { route: path => path, view: () => "", thumb: () => "" },
     editor: { PURPOSES: { image: [""], audio: [""], video: [""] } },
     data: { workflows: [], series: [] },
     history: {},

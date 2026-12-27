@@ -4,7 +4,7 @@
 window.DT = window.DT || {};
 (() => {
   const DT = window.DT, api = DT.api;
-  const live = location.pathname.startsWith("/amiaomiao_h3/director/app") && !/[?&]demo=1\b/.test(location.search);
+  const live = /^\/(?:api\/)?amiaomiao_h3\/director\/app(?:\/|$)/.test(location.pathname) && !/[?&]demo=1\b/.test(location.search);
   DT.live = live;
 
   // Toolbox purpose codes, same order as DT.editor.PURPOSES (refs/core.py PURPOSES).
@@ -39,7 +39,7 @@ window.DT = window.DT || {};
     const key = up ? v.storage_name || "" : v.uid ? `uid:${v.uid}` : `${v.dir || ""}|${v.saved_at || ""}`;
     const entry = { source, project, segment_id: v.segment_id, key, max_side: 0 };
     return { id: videoKey(entry), renamed: !!v.display_name, name: v.display_name || (up ? stem(v.original_name) : v.tag) || `#${v.segment_id}`,
-      src: (up ? v.video_url : v.mp4_url) || "", poster: (up ? v.cover_url : v.thumbnail_url) || "",
+      src: api.route(up ? v.video_url : v.mp4_url) || "", poster: api.route(up ? v.cover_url : v.thumbnail_url) || "",
       dur: +v.duration_sec || (v.frames ? v.frames / (v.fps || 24) : 0), pool: up ? "投放池" : "裁切池",
       spec: [v.width && v.height ? v.width+"×"+v.height : "", v.fps ? v.fps+" fps" : ""].filter(Boolean).join(" · "),
       hasAudio: v.has_audio == null ? null : !!v.has_audio, purpose: "未设置", note: "", entry };
@@ -402,7 +402,7 @@ window.DT = window.DT || {};
     const layers = (x) => x || { global: [], segment: [] };
     const c = {
       id: cid, takeNo: Number.isSafeInteger(card.take_no) && card.take_no > 0 ? card.take_no : null, imported: !!card.imported, seg: card.shot, parent: card.parent || null, stage, single: clip?.clip_stage === "single", at: created * 1000,
-      img: clip?.thumbnail_url || null, video: clip?.video_url || null, draftVideo: stage === "final" ? variantUrl("一采") : null,
+      img: api.route(clip?.thumbnail_url) || null, video: api.route(clip?.video_url) || null, draftVideo: stage === "final" ? variantUrl("一采") : null,
       draftSkipped: card.draft_video_skipped === true,
       times: card.took || {}, submitted: card.submitted_seeds || {},
       requested: card.submitted_settings || {},
@@ -1208,7 +1208,7 @@ window.DT = window.DT || {};
         if (!name) continue;
         const row = rows.get(name) || { name, image: 0, audio: 0, video: 0, cover: "", updated: "" };
         row[kind] += Number(p[count]) || 0;
-        row.cover ||= p.cover_url || "";
+        row.cover ||= api.route(p.cover_url) || "";
         if ((p.updated_at || "") > row.updated) row.updated = p.updated_at;
         rows.set(name, row);
       }

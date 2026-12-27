@@ -14,7 +14,7 @@
     return `<span class="cover-bar"><i style="width:${(b.finals / n) * 100}%"></i><b style="width:${(b.drafts / n) * 100}%"></b></span>`;
   };
   const coverHtml = (b, cls = "") => b.cover
-    ? `<div class="cover ${cls}" style="--h:${hue(b.title)}"><img src="${esc(b.cover)}" alt="" draggable="false" onerror="this.remove()"><span class="cover-fb"><span>${esc([...b.title][0] || "?")}</span>${cls ? "" : `<em>${esc(b.title)}</em>`}</span>${cls ? "" : bar(b)}</div>`
+    ? `<div class="cover ${cls}" style="--h:${hue(b.title)}"><img src="${esc(DT.api.route(b.cover))}" alt="" draggable="false" onerror="this.remove()"><span class="cover-fb"><span>${esc([...b.title][0] || "?")}</span>${cls ? "" : `<em>${esc(b.title)}</em>`}</span>${cls ? "" : bar(b)}</div>`
     : `<div class="cover is-type ${cls}" style="--h:${hue(b.title)}"><span>${esc([...b.title][0] || "?")}</span>${cls ? "" : `<em>${esc(b.title)}</em>${bar(b)}`}</div>`;
   const meta = (b) => `${b.shots} 段 · ${b.finals} 精修${b.drafts ? ` · ${b.drafts} 草稿` : ""} · ${ago(b.edited)}`;
 
@@ -203,7 +203,7 @@
       try {
         const r = await DT.api.board(id, "board");
         const shot = r.board.shots.find((x) => x.take && r.clips[x.take]?.video_url);
-        if (shot) clip = { src: r.clips[shot.take].video_url, poster: r.clips[shot.take].thumbnail_url, stage: r.clips[shot.take].clip_stage === "draft" ? "draft" : "final", seg: shot.title };
+        if (shot) clip = { src: DT.api.route(r.clips[shot.take].video_url), poster: DT.api.route(r.clips[shot.take].thumbnail_url), stage: r.clips[shot.take].clip_stage === "draft" ? "draft" : "final", seg: shot.title };
       } catch (e) { DT.toast(e.message); return; }
     } else {
       const s = DT.data.series.find((x) => x.id === id);

@@ -38,7 +38,8 @@ async def forward(session, local, req):
         return 403, {}, b"Desktop only"
     headers = {k:v for k,v in (req.get("headers") or {}).items()
                if k.lower() in {"range","content-type","accept","if-range","if-none-match"}}
-    headers.update(Origin=local, Referer=local + "/")
+    origin = local.removesuffix("/api")
+    headers.update(Origin=origin, Referer=origin + "/")
     payload = base64.b64decode(req.get("body") or "", validate=True)
     async with session.request(method, local + path, data=payload or None, headers=headers,
                                allow_redirects=False) as r:
