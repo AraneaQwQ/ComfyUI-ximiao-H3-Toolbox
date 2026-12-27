@@ -101,10 +101,10 @@ def _local_url(server) -> str:
     return f"{scheme}://{host}:{getattr(server, 'port', None) or args.port}"
 
 
-def _export_clips(project, finals):
-    from ..clipstream.clipbin.long_builder import JOIN_COPY, VARIANT_ONLY_UP, build_long_video
-    return build_long_video(project, selected_clip_ids=finals, variant_policy=VARIANT_ONLY_UP, join_mode=JOIN_COPY,
-                            output_name="director_" + uuid.uuid4().hex[:12] + ".mp4")
+def _export_clips(project, finals, *, draft=False):
+    from ..clipstream.clipbin.long_builder import JOIN_COPY, VARIANT_ONLY_UP, VARIANT_ONLY_FIRST, build_long_video
+    return build_long_video(project, selected_clip_ids=finals, variant_policy=VARIANT_ONLY_FIRST if draft else VARIANT_ONLY_UP, join_mode=JOIN_COPY,
+                            output_name=("director_draft_" if draft else "director_") + uuid.uuid4().hex[:12] + ".mp4")
 
 
 def export_board(board, clips, options, builder=_export_clips):
@@ -121,6 +121,13 @@ def export_board(board, clips, options, builder=_export_clips):
         else:
             raise StoreError(f"「{shot['title'] or shot['id']}」缺少可导出的正片。")
     result = {"drafts": drafts, "clips": finals, "file": None}
+    if options.get("variant") == "draft":
+        if finals or not drafts:
+            raise Conflict("当前路线已变化，请重新打开成片预览")
+        result["clips"] = [item["clip_id"] for item in drafts]
+        if options.get("preview") is not True:
+            result["file"] = builder(board["project"], result["clips"], draft=True)
+        return result
     if options.get("preview") is True or (drafts and options.get("skip_drafts") is not True):
         return result
     if not finals:

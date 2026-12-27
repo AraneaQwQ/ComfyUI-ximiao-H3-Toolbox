@@ -535,6 +535,7 @@
     const s = S(), line = M.segments(s).map((g) => ({ g, c: M.cover(s, g) }));
     const clips = line.map((x, i) => ({ ...x, i })).filter((x) => x.c && x.c.video);
     if (!clips.length) { DT.toast("正片线上还没有可以播放的段落"); return; }
+    const draftsOnly = line.every(x => !x.c || x.c.stage === "draft");
     const trigger = document.activeElement, desk = $("#desk"), wasInert = desk.inert;
     DT.pop.close(); DT.menu.close(); DT.toast.clear(); DT.player.pauseAll();
     let t0 = 0; clips.forEach((x) => { x.start = t0; t0 += x.g.seconds; });
@@ -543,7 +544,7 @@
       <div class="pvr-bg" aria-hidden="true"></div>
         <div class="pvr-cap"><b id="pvTitle"></b><span class="tag" id="pvStage"></span>${clips.length<line.length?`<span class="film-gap">预览跳过 ${line.length-clips.length} 段</span>`:""}<span class="sep"></span>
           <select class="field sm" aria-label="成片预览背景" data-pvr-backdrop><option value="fixed">固定背景</option><option value="fade">背景淡换</option></select>
-          <button class="btn" data-pv="pack" data-tip="分别打包片段，不拼接"><i class="pi pi-download"></i>片段 ZIP</button><button class="btn is-primary" data-tip="拼接精修正片，导出一个视频" data-pv="export"><i class="pi pi-file-export"></i>导出成片</button>
+          <button class="btn" data-pv="pack" data-tip="分别打包片段，不拼接"><i class="pi pi-download"></i>片段 ZIP</button><button class="btn is-primary" data-tip="${draftsOnly ? "按顺序拼接草稿，导出一个视频" : "拼接精修正片，导出一个视频"}" data-pv="export"><i class="pi pi-file-export"></i>${draftsOnly ? "导出草稿" : "导出成片"}</button>
           ${DT.live ? `<button class="icon-btn" data-pv="open-export-folder" data-tip="打开导出文件夹" aria-label="打开导出文件夹"><i class="pi pi-folder-open"></i></button>` : ""}</div>
       <div class="pvr-stage"><video playsinline preload="auto"></video><video playsinline preload="auto"></video></div>
       <button class="icon-btn pvr-x" data-pv="close" data-tip="退出" data-kbd="Esc" aria-label="退出"><i class="pi pi-times"></i></button>
@@ -802,19 +803,21 @@
   async function exportFilm(line) {
     const s = S(), drafts = line.filter((x) => x.c && x.c.stage === "draft"), none = line.filter((x) => !x.c);
     const finals = line.filter((x) => x.c && x.c.stage === "final");
+    const draftOnly = drafts.length > 0 && !finals.length;
+    const count = draftOnly ? drafts.length : finals.length;
     const run = async () => {
-      if (!finals.length) { DT.toast("正片线上还没有精修过的段落"); return; }
-      if (!DT.live) { DT.toast(`已导出 ${finals.length} 段（演示数据不生成文件）`); return; }
-      DT.toast(`正在导出 ${finals.length} 段（无损直拷）…`, { ms: 60000 });
+      if (!count) { DT.toast("正片线上还没有精修过的段落"); return; }
+      if (!DT.live) { DT.toast(`已导出 ${count} 段（演示数据不生成文件）`); return; }
+      DT.toast(`正在导出 ${count} 段（无损直拷）…`, { ms: 60000 });
       try {
         await DT.sync.flush();
-        const r = await DT.api.exportFilm(s.id, s._rev, { skip_drafts: true });
+        const r = await DT.api.exportFilm(s.id, s._rev, draftOnly ? { variant: "draft" } : { skip_drafts: true });
         const f = r.file;
         DT.toast(`已导出 ${f.segments.length} 段 · ${DT.u.mmss(f.duration_seconds)} · output/${f.subfolder}/${f.filename}`, { ms: 10000 });
       } catch (e) { DT.toast(e.message, { ms: 8000 }); }
     };
-    if (!drafts.length) {
-      if(none.length && !await DT.confirm({title:"跳过未选正片的段落？",body:"第 "+none.map(x=>M.no(s,x.g)).join("、")+" 段没有正片，只拼接其余 "+finals.length+" 段。",ok:"继续导出"}))return;
+    if (draftOnly || !drafts.length) {
+      if(none.length && !await DT.confirm({title:"跳过未选正片的段落？",body:"第 "+none.map(x=>M.no(s,x.g)).join("、")+" 段没有正片，只拼接其余 "+count+" 段。",ok:"继续导出"}))return;
       if(S()===s)return run();
       return;
     }

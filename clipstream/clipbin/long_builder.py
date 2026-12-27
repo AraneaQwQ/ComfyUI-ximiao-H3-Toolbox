@@ -648,7 +648,8 @@ def build_long_video(project_name: str,
         chain, warnings = resolve_shot_order(clips, exclude_clips, clip_order)
     else:
         wanted = set(selected_clip_ids)
-        clips = filter_clips_by_kind(p_name, [c for c in clips if c.get("clip_id") in wanted], asset_kind)
+        kind = "stage_dual" if asset_kind == "dual" and variant_policy == VARIANT_ONLY_FIRST else asset_kind
+        clips = filter_clips_by_kind(p_name, [c for c in clips if c.get("clip_id") in wanted], kind)
         if wanted != {c["clip_id"] for c in clips}:
             raise ValueError("正片已删除或不再可用，请重新检查导出清单。")
         chain, warnings = list(selected_clip_ids), []
@@ -664,6 +665,8 @@ def build_long_video(project_name: str,
         meta = clips_by_id.get(clip_id, {})
         label = "%s（%s）" % (meta.get("shot_tag") or clip_id, clip_id)
         variant, video_file, variant_meta = pick_variant(meta, variant_policy)
+        if selected_clip_ids is not None and variant_policy == VARIANT_ONLY_FIRST and variant != "一采":
+            raise ValueError("草稿缺少一采视频：" + label)
         if selected_clip_ids is not None and variant_policy == VARIANT_ONLY_UP and variant != "二采":
             raise ValueError("正片缺少二采归档：" + label)
         video_path = os.path.join(project_dir, clip_id, video_file) if video_file else ""
