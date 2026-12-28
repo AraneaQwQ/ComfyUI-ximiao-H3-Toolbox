@@ -844,6 +844,21 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(current["shots"][0]["take"], "chosen")
         self.assertEqual(set(current["cards"]), {"chosen", "late"})
 
+    def test_idle_check_once_without_resubmission(self):
+        job, = self.runner.enqueue(self.board["id"], ["s1"], "draft")
+        self.runner.step()
+        r = runner_mod.Runner(self.store, FakeClient(), lambda p: self.clips)
+        r.step()
+        self.assertEqual(r.jobs[0]["state"], "unconfirmed")
+        self.assertIn(job["id"], r._recovery_due)
+        r._recovery_due[job["id"]] = 0
+        r.step()
+        self.assertEqual(r.jobs[0]["state"], "queued")
+        r.step()
+        self.assertEqual(r.jobs[0]["state"], "unconfirmed")
+        self.assertFalse(r._recovery_due)
+        self.assertFalse(r.client.submitted)
+
     def test_refine_recovery_requires_original_clip_and_private_receipt(self):
         bid = self.board["id"]
         self.store.add_take(bid, "s1", "draft1")

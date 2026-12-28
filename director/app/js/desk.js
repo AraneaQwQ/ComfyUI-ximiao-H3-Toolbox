@@ -61,6 +61,8 @@
   function renderQueue() {
     const j = DT.data.jobs.filter((x) => x.series === S().id);
     const run = j.filter((x) => x.state === "running").length, wait = j.filter(x => x.state === "waiting" && x.raw?.state !== "unconfirmed").length;
+    const stop = document.querySelector('#editor [data-ed="stop-all"]');
+    if (stop) stop.disabled = !j.some(DT.views.canStop);
     const unresolved = j.filter(x => x.raw?.state === "unconfirmed").length;
     const fail = j.filter((x) => x.state === "failed").length;
     const q = $("#desk .queue");
@@ -1442,7 +1444,7 @@
     let bar=$("#desk .link-batch");
     if(!ui.sel.size||ui.view==="library"){bar?.remove();return}
     if(!bar){
-      bar=h('<div class="link-batch" role="toolbar" aria-label="所选段落"><strong></strong><button class="btn sm" data-picked="1"><i class="pi pi-link"></i>依次接续</button><button class="btn sm" data-picked="0">断开接续</button><button class="btn sm" data-picked="cancel">取消</button></div>');
+      bar=h('<div class="link-batch" role="toolbar" aria-label="所选段落"><strong></strong><button class="btn sm" data-picked="1"><i class="pi pi-link"></i>依次接续</button><button class="btn sm" data-picked="0">断开接续</button><button class="btn sm" data-delete-picked>删除段落</button><button class="btn sm" data-picked="cancel">取消</button></div>');
       $("#desk").append(bar);
     }
     bar.querySelector("strong").textContent="已选 "+ui.sel.size+" 段";
@@ -1833,12 +1835,26 @@
   }
   async function deleteSegs(ids) {
     const s = S();
-    const busy = ids.filter((id) => M.seg(s, id)?.job).length;
-    if (busy) { DT.toast(`有 ${busy} 段正在生成或排队，先在队列里取消`); return; }
-    if (ids.length >= M.segments(s).length) { DT.toast("剧集至少保留一段"); return; }
-    const withCards = ids.filter((id) => s.cards.some((c) => c.seg === id)).length;
-    const ok = await DT.confirm({ title: ids.length > 1 ? `删除 ${ids.length} 段？` : "删除这一段？", body: withCards ? "段落里的卡片会从导演台移除，Clip Bin 里的视频保留。可以撤销。" : "这一段还没有生成过内容。", ok: "删除", danger: true });
+    ids = [...new Set(ids)];
+    const all = M.segments(s);
+    if (!ids.length || ids.some(id => !M.seg(s,id))) return DT.toast("段落已变化，请重新选择");
+    const pending = () => DT.data.jobs.some(j=>j.series===s.id && ids.includes(j.seg) && j.raw?.state==="unconfirmed");
+    if (pending()) return DT.toast("所选段落有待核对任务，请先在队列中核对或停止核对");
+    const busy = () => pending() || ids.some(id => M.seg(s,id)?.job);
+    if (busy()) return DT.toast("请先取消所选段落的任务，或在队列中选择「全部中止运行」");
+    const replace = ids.length === all.length;
+    const withCards = s.cards.some(c => ids.includes(c.seg));
+    const ok = await DT.confirm({
+      title: replace ? (ids.length===1 ? "删除最后一个段落？" : `删除全部 ${ids.length} 个段落？`) : ids.length>1 ? `删除 ${ids.length} 段？` : "删除这一段？",
+      body: (replace ? "删除后会在当前场新建一个空白段落。" : "") +
+        (withCards ? "段落中的版本会从导演台移除，Clip Bin 中的视频保留。" : "") + "可以撤销。",
+      ok:"删除", danger:true
+    });
     if (!ok) return;
+    if (S()!==s || ids.some(id=>!M.seg(s,id)) || replace!==(ids.length===M.segments(s).length))
+      return DT.toast("段落已变化，请重新选择");
+    if (busy()) return DT.toast("所选段落已开始生成或排队，未删除");
+    const home = replace && M.where(s,ids.includes(s.ui.seg)?s.ui.seg:ids[0]);
     DT.history.push("删除段落");
     for (const id of ids) {
       const w = M.where(s, id), g = M.seg(s, id);
@@ -1846,9 +1862,15 @@
       w.scene.segments.splice(w.index, 1);
     }
     s.cards = s.cards.filter((c) => !ids.includes(c.seg));
-    if (ids.includes(s.ui.seg)) s.ui.seg = M.segments(s)[0]?.id;
+    if (home) {
+      home.scene.folded = false;
+      home.act.folded = false;
+      s.ui.seg = M.newSegment(s,home.scene.id,null,{blank:true}).id;
+      ui.inspect = ui.previewDuringRun = ui.ab = null;
+      ui.pmode = "play";
+    } else if (ids.includes(s.ui.seg)) s.ui.seg = M.segments(s)[0]?.id;
     ui.sel.clear(); refresh();
-    DT.toast(ids.length > 1 ? `已删除 ${ids.length} 段` : "已删除段落", { undo: true });
+    DT.toast(replace ? "已删除并新建空白段落" : ids.length > 1 ? `已删除 ${ids.length} 段` : "已删除段落", { undo: true });
   }
 
   function renameInline(el, value, done) {
@@ -2054,6 +2076,7 @@
       const t = e.target;
       const bulk=t.closest("[data-bulk]"),picked=t.closest("[data-picked]");
       if(bulk)return changeLinks(S(),bulk.dataset.bulk==="1");
+      if(t.closest("[data-delete-picked]"))return deleteSegs([...ui.sel]);
       if(picked)return picked.dataset.picked==="cancel"?cancelBatch():changeLinks(S(),picked.dataset.picked==="1",new Set(ui.sel),"所选");
       const act = t.closest("[data-act]")?.dataset.act;
       if (act === "clip-pack") return packClips(S());

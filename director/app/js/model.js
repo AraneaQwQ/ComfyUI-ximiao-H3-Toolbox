@@ -467,9 +467,9 @@
       return {id:DT.u.uid("sc"),title:"动作迁移",segments};
     },
 
-    newSegment(s, sceneId, afterId, { copy = false, report = null } = {}) {
+    newSegment(s, sceneId, afterId, { copy = false, blank = false, report = null } = {}) {
       const sc = s.acts.flatMap((a) => a.scenes).find((x) => x.id === sceneId);
-      const prev = afterId ? M.seg(s, afterId) : sc.segments[sc.segments.length - 1];
+      const prev = blank ? null : afterId ? M.seg(s, afterId) : sc.segments[sc.segments.length - 1];
       const g = { id: "s" + Math.random().toString(36).slice(2, 8), title: "", after: prev ? prev.id : null, cover: null,
         seconds: prev ? prev.seconds : s.defaults.seconds, settings: {}, steps: null, notes: "", prompt: "",
         refs: { image: [], audio: [], video: [] },
@@ -484,7 +484,7 @@
       }
       const at = prev && sc.segments.includes(prev) ? sc.segments.indexOf(prev) + 1 : sc.segments.length;
       sc.segments.splice(at, 0, g);
-      if (!copy) {
+      if (!copy && !blank) {
         const plan=M.castPlan(s,g,M.bench(s),"pinned");
         Object.assign(g.refs,plan.refs);
         if(report)Object.assign(report,plan.counts,{added:plan.added.length});

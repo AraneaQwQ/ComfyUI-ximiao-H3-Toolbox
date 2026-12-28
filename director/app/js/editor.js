@@ -275,14 +275,16 @@
 
   function footHtml(s, g, st) {
     const review = DT.sync.recovery(s,g);
-    if (review) return DT.views.recoveryActions(review);
+    const active = DT.data.jobs.some(j => j.series === s.id && DT.views.canStop(j));
+    const stop = `<button class="btn lg is-danger" data-ed="stop-all" ${active ? "" : "disabled"}><i class="pi pi-stop"></i>全部中止运行</button>`;
+    if (review) return stop + DT.views.recoveryActions(review);
     if (st === "running" || st === "queued") {
       const live = st === "running" && DT.live ? DT.sync.liveInfo(g.id) : null;
       const text = st === "queued" ? "排队中" : DT.live ? `生成中 · ${live ? live.text : "正在准备…"}` : "生成中 · 草稿 4/6 步 · 剩余约 3 秒";
-      return `<span class="ed-foot-note"><span class="dot is-${st}">${esc(text)}</span></span><button class="btn lg" data-ed="cancel">取消</button>`;
+      return `${stop}<span class="ed-foot-note"><span class="dot is-${st}">${esc(text)}</span></span><button class="btn lg" data-ed="cancel"><i class="pi pi-stop"></i>中止本段</button>`;
     }
     const ok = !!g.prompt.trim();
-    return `<span class="t3 ed-foot-note">${footNote(s, g)}${DT.desk.ui.fresh === g.id ? ` · <b class="t2">将生成新版本</b>` : ""}</span>
+    return `${stop}<span class="t3 ed-foot-note">${footNote(s, g)}${DT.desk.ui.fresh === g.id ? ` · <b class="t2">将生成新版本</b>` : ""}</span>
       <button class="btn lg" data-ed="draft" ${ok ? "" : 'disabled data-tip="先写提示词"'} data-kbd="Ctrl+Enter"${ok ? ' data-tip="只跑一采，快速看效果"' : ""}><i class="pi pi-image"></i>出草稿</button>
       <button class="btn lg is-primary" data-ed="full" ${ok ? "" : 'disabled data-tip="先写提示词"'} data-kbd="Ctrl+Shift+Enter"${ok ? ' data-tip="一采和二采一次跑完"' : ""}><i class="pi pi-bolt"></i>直接出精修</button>`;
   }
@@ -1047,14 +1049,13 @@
       const own = g.loras[pass].map((l, i) => `<div class="lr${l.off ? " is-off" : ""}${clash[pass].has(l.lora) ? " is-warn" : ""}" data-lr="${pass}:${i}">
           <label class="switch sm" data-tip="${l.off ? "启用" : "停用"}"><input type="checkbox" data-lr-on="${pass}:${i}" ${l.off ? "" : "checked"}><i></i></label>
           <button class="lr-name" data-lr-swap="${pass}:${i}" data-tip="${esc(l.lora)}${clash[pass].has(l.lora) ? " · 全局已经挂了这个 LoRA，会叠加" : ""}">${clash[pass].has(l.lora) ? `<i class="pi pi-exclamation-triangle"></i>` : ""}<span>${esc(M.loraName(l.lora))}</span></button>
-          <input type="range" min="-2" max="2" step="0.05" value="${l.strength}" data-lr-s="${pass}:${i}" aria-label="强度">
-          <input class="field lr-num" type="number" min="-2" max="2" step="0.05" value="${l.strength.toFixed(2)}" data-lr-n="${pass}:${i}" aria-label="强度">
+          ${weightFields(l,pass,i)}
           <button class="icon-btn sm" data-lr-rm="${pass}:${i}" data-tip="移除"><i class="pi pi-times"></i></button></div>`).join("");
       return `<div class="lo-col" data-pass="${pass}"><div class="lo-col-h">${name}</div>${glob}${own}
         <button class="lr-add" data-lora-add="${pass}"><i class="pi pi-plus"></i>添加</button></div>`;
     };
     return `<section class="sec sec-lora"><details class="lo surface" data-fold data-open="${open}"${open ? " open" : ""}>
-      <summary class="lo-sum"><i class="pi pi-angle-right lo-arrow"></i><b>LoRA</b><span class="lo-shut">${summary}</span><span class="lo-sep lo-opened"></span>
+      <summary class="lo-sum"><i class="pi pi-angle-right lo-arrow"></i><b>LoRA</b><span class="lo-shut">${summary}</span><span class="lo-sep lo-opened t3 lr-hint" data-tip="拖动滑块可在 -2～2 之间调节，每次变化 0.05。点击右侧数值框可输入 -10～10，用方向键可微调 0.01。">滑块 -2～2 · 输入 -10～10</span>
         <button class="btn is-ghost sm lo-opened" data-ed="inherit-lora" ${reason ? "disabled" : ""} data-tip="${reason || "按编排顺序沿用上一段的一采和二采 LoRA"}">沿用上段 LoRA</button></summary>
       <div class="fold-body"${open ? "" : " hidden inert"}><div class="lo-body">${col("first", "一采")}${col("second", "二采")}</div></div></details></section>`;
   }
@@ -4190,6 +4191,7 @@
       if (ed === "draft") return generate("draft", g.id);
       if (ed === "full") return generate("full", g.id);
       if (ed === "retry") return DT.live ? DT.sync.retrySeg(g.id) : generate("full", g.id);
+      if (ed === "stop-all") return DT.views.cancelBatch(S().id);
       if (ed === "cancel") { if (DT.live) return DT.sync.cancelSeg(g.id); delete g.job; DT.desk.refresh(); return DT.toast("已取消"); }
       if (ed === "board") return DT.desk.setView("board");
       if (ed === "dismiss") return t.closest(".notice").remove();
@@ -4238,12 +4240,8 @@
         if (!DT.u.composing(e)) suggest();
       }
       if (e.target.matches("#editor .ed-title input")) { g.title = e.target.value; DT.desk.renderSide(); DT.desk.markSaved(); }
-      // LoRA rows: slider and number stay in step; one history entry per drag.
-      const ls = e.target.dataset.lrS;
-      if (ls) { const [p, i] = ls.split(":"); g.loras[p][+i].strength = Math.round(+e.target.value * 100) / 100; e.target.nextElementSibling.value = g.loras[p][+i].strength.toFixed(2); DT.desk.markSaved(); }
     });
     d.addEventListener("focusin", (e) => { if (e.target.matches("#editor .ed-title input")) DT.history.push("重命名段落"); if (e.target.matches("#editor textarea")) e.target._focused = true; });
-    d.addEventListener("pointerdown", (e) => { if (e.target.matches?.("#editor [data-lr-s]")) touch("修改 LoRA 强度"); });
     d.addEventListener("change", (e) => {
       const g = G();
       if(e.target.matches("#editor [data-keep-video]")){
@@ -4275,11 +4273,8 @@
         return;
       }
       if (e.target.matches("#editor [data-context]")) { touch("修改段落接续"); setContext(g.settings, e.target); refreshContext($("#editor"), S(), g); changed(); return; }
-      const ln = e.target.dataset.lrN;
-      if (ln) { const [p, i] = ln.split(":"); touch("修改 LoRA 强度"); g.loras[p][+i].strength = Math.round(clamp(+e.target.value || 0, -2, 2) * 100) / 100; render(); changed(); return; }
       const lo = e.target.dataset.lrOn;
       if (lo) { const [p, i] = lo.split(":"); touch("开关 LoRA"); g.loras[p][+i].off = !e.target.checked; render(); changed(); return; }
-      if (e.target.dataset.lrS) { render(); changed(); return; }
       if (e.target.matches("#editor [data-steps]")) { if(S().rules?.steps)return;
         if(!e.target.value||!e.target.validity.valid){DT.toast("步数请输入 1 到 200 的整数");render();return}
         touch("修改步数"); const wf = DT.data.workflows.find((x) => x.id === S().workflow); g.steps = g.steps || [...((wf && wf.steps) || [6, 4])]; g.steps[+e.target.dataset.steps] = e.target.valueAsNumber; g._advOpen = true; render(); changed(); }
@@ -4712,5 +4707,74 @@
     }
   });
 
-  DT.editor = { pickLora, modelField,modelLabel,pickModel,picturePanel, render, refreshState, layoutCast, bind, generate, inheritLoras, loraReason, addImage, canAddImage, addImageReason, castDialog, includeRefs, contextHtml, setContext, refreshContext, KIND, PURPOSES };
+  function weightFields(l,pass,i,global=false) {
+    const value=Number(l.strength), key=pass+":"+i;
+    const tip="拖动调节 -2～2，点击数值可输入 -10～10";
+    return `<input type="range" min="-2" max="2" step="0.05" value="${value}" ${global?"data-gl":"data-lr-s"}="${key}" aria-label="LoRA 强度滑块" data-tip="${tip}">
+      <input class="field lr-num" type="text" inputmode="decimal" autocomplete="off" data-weight="${key}" ${global?"data-global-weight":"data-lr-n"}="${key}" value="${value.toFixed(2)}" ${Math.abs(value)>2?"data-extended":""} aria-label="LoRA 强度，-10 至 10" data-tip="${tip}">`;
+  }
+  const isWeight = t => t.matches?.("input[data-weight]");
+  function paintWeight(field) {
+    const text=field.value.trim(), value=Number(text);
+    if(!text || !Number.isFinite(value) || Math.abs(value)>10) return;
+    const slider=field.previousElementSibling;
+    slider.value=value;
+    DT.paintRange(slider);
+    field.toggleAttribute("data-extended",Math.abs(value)>2);
+  }
+  function showWeight(field,value) {
+    field.value=value.toFixed(2);
+    paintWeight(field);
+  }
+  document.addEventListener("click",e=>{
+    if(isWeight(e.target) && e.target.selectionStart===e.target.selectionEnd) e.target.select();
+  });
+  document.addEventListener("focusin",e=>{
+    if(isWeight(e.target)) { e.target.dataset.original=e.target.value; e.target.select(); }
+  });
+  document.addEventListener("keydown",e=>{
+    const t=e.target;
+    if(!isWeight(t)||e.isComposing||e.ctrlKey||e.altKey||e.metaKey)return;
+    if(e.key==="Escape"||e.key==="Enter"){
+      e.preventDefault(); e.stopPropagation();
+      if(e.key==="Escape") t.value=t.dataset.original;
+      t.blur();
+    } else if(["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].includes(e.key)){
+      e.preventDefault(); e.stopPropagation();
+      const n=Number(t.value);
+      if(Number.isFinite(n)) t.value=(Math.max(-1000,Math.min(1000,Math.round(n*100)+(["ArrowUp","ArrowRight"].includes(e.key)?1:-1)))/100).toFixed(2);
+      paintWeight(t);
+    }
+  },true);
+  const isSlider=t=>t.matches?.("input[data-lr-s],input[data-gl]");
+  document.addEventListener("input",e=>{
+    const t=e.target;
+    if(isWeight(t)) paintWeight(t);
+    if(isSlider(t)) showWeight(t.nextElementSibling,Number(t.value));
+  });
+  function commitWeight(e) {
+    const t=e.target;
+    if(isWeight(t)&&t.value===t.dataset.original)return paintWeight(t);
+    const field=isWeight(t)?t:t.nextElementSibling;
+    const global=field.hasAttribute("data-global-weight");
+    const [pass,index]=field.dataset.weight.split(":");
+    const row=(global?S().globalLoras:G().loras)[pass][index];
+    if(!row)return;
+    const text=field.value.trim(), n=Number(text);
+    if(!/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(text)||Math.abs(n)>10){
+      showWeight(field,Number(row.strength));
+      DT.toast("请输入 -10 到 10 之间的 LoRA 强度，已恢复原值");
+      return;
+    }
+    const value=Number(n.toFixed(2));
+    showWeight(field,value);
+    if(value===row.strength)return;
+    touch(global?"修改全局 LoRA 强度":"修改 LoRA 强度");
+    row.strength=value;
+    if(global) DT.desk.refresh(); else changed();
+  }
+  document.addEventListener("focusout",e=>{if(isWeight(e.target))commitWeight(e)},true);
+  document.addEventListener("change",e=>{if(isSlider(e.target))commitWeight(e)},true);
+
+  DT.editor = { weightFields, pickLora, modelField,modelLabel,pickModel,picturePanel, render, refreshState, layoutCast, bind, generate, inheritLoras, loraReason, addImage, canAddImage, addImageReason, castDialog, includeRefs, contextHtml, setContext, refreshContext, KIND, PURPOSES };
 })();

@@ -79,6 +79,10 @@ class Runner:
         self._thread: Optional[threading.Thread] = None
         self.jobs: List[Dict[str, Any]] = store.load_jobs()
         self._undelivered = set()
+        # One delayed, read-only recovery attempt per prompt when the queue is idle.
+        self._recovery_due = {j["id"]: time.monotonic()+15 for j in self.jobs
+                              if j["state"] == "unconfirmed" and j.get("prompt_id")}
+        self._checked_once = set(self._recovery_due)
         interrupted = []
         for job in self.jobs:
             if job["state"] in ("submitting", "queued", "running"):
@@ -592,7 +596,7 @@ class Runner:
             except Exception:
                 LOGGER.exception("[Director] runner step crashed")
             with self._lock:
-                busy = self._undelivered or any(j["state"] in ("queued", "running", "submitting") or (not self.paused and j["state"] == "waiting")
+                busy = self._undelivered or self._recovery_due or any(j["state"] in ("queued", "running", "submitting") or (not self.paused and j["state"] == "waiting")
                            for j in self.jobs)
             self._wake.wait(self.interval if busy else None)
 
@@ -613,6 +617,14 @@ class Runner:
             else:
                 job = self._next_ready()
                 if not job:
+                    for jid, due in list(self._recovery_due.items()):
+                        if due > time.monotonic():
+                            continue
+                        del self._recovery_due[jid]
+                        old = next((j for j in self.jobs if j["id"] == jid), None)
+                        if old and old["state"] == "unconfirmed" and old.get("prompt_id"):
+                            self.recheck(jid)
+                            break
                     return
                 job.update(state="submitting", started_at=time.time(), prompt_id=str(uuid.uuid4()))
                 try:
@@ -812,6 +824,9 @@ class Runner:
             self._finish(job, "failed", status.get("error") or "ComfyUI 执行失败。")
             self._changed()
         elif state == "unconfirmed":
+            if job.get("prompt_id") and job["id"] not in self._checked_once:
+                self._checked_once.add(job["id"])
+                self._recovery_due[job["id"]] = time.monotonic()+15
             job.update(state="unconfirmed", error="暂未找到可确认的结果，请重新核对。不会自动重跑。")
             self._save()
             self._changed()

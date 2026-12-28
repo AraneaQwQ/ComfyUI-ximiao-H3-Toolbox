@@ -219,7 +219,10 @@ window.DT = window.DT || {};
       if(before&&before[0]===e.target.scrollLeft&&before[1]===e.target.scrollTop)return;
       if(e.type==="resize"||!open.some(m=>m.contains(e.target))) close();
     };
+    let hoverTimer;
+    function clearHover() { clearTimeout(hoverTimer); }
     const close = (restore = false) => {
+      clearHover();
       stop?.();stop=null;scrollAtOpen.clear();
       document.removeEventListener("scroll",dismissOutsideScroll,true);
       window.removeEventListener("resize",dismissOutsideScroll);
@@ -232,12 +235,23 @@ window.DT = window.DT || {};
       $$(".menu-item.on", row.parentElement).forEach((el) => el.classList.remove("on"));
       row.classList.add("on"); focus(row);
     }
+    function placeChild(menu, row) {
+      const r = row.parentElement.getBoundingClientRect(), w = menu.offsetWidth;
+      const right = innerWidth - r.right - 6, left = r.left - 6;
+      const fits = Math.max(right,left) >= w;
+      const x = right >= w || right >= left ? r.right : r.left - w;
+      menu.style.left = clamp(x,6,Math.max(6,innerWidth-w-6))+"px";
+      menu.style.top = clamp(row.getBoundingClientRect().top-5,6,Math.max(6,innerHeight-menu.offsetHeight-6))+"px";
+      return fits;
+    }
     function openChild(row, level, it, keyboard = false) {
       const r = row.getBoundingClientRect(), menu = build(it.sub, r.right + 2, r.top - 5, level + 1, row);
+      if (!keyboard && !menu._fits) return trim(level+1);
       row.setAttribute("aria-expanded", "true");
       if (keyboard && enabled(menu).length) activate(enabled(menu)[0]);
     }
     function trim(level) {
+      clearHover();
       for (const m of open.splice(level)) { m._parent?.setAttribute("aria-expanded", "false"); m.remove(); }
     }
     function build(items, x, y, level = 0, parent = null) {
@@ -253,11 +267,17 @@ window.DT = window.DT || {};
           tabindex="-1" aria-disabled="${!!it.disabled}"${it.sub ? ' aria-haspopup="menu" aria-expanded="false"' : ""}><i class="pi ${it.checked ? "pi-check" : it.icon || ""}"></i><span>${esc(it.label)}</span>
           ${it.sub ? `<i class="pi pi-angle-right menu-sub"></i>` : it.kbd ? `<kbd>${esc(it.kbd)}</kbd>` : ""}</div>`);
         if (it.disabled && it.reason) row.dataset.tip = it.reason;
-        row.addEventListener("pointerenter", () => {
+        row.addEventListener("pointerleave", clearHover);
+        row.addEventListener("pointerenter", (event) => {
           m.querySelectorAll(".menu-item.on").forEach((x) => x.classList.remove("on"));
           row.classList.add("on");
-          if (it.sub && !it.disabled) openChild(row, level, it);
-          else trim(level + 1);
+          if (open[level+1]?._parent === row) return;
+          trim(level + 1);
+          if (it.sub && !it.disabled && event.pointerType === "mouse") {
+            hoverTimer = setTimeout(() => {
+              if (open[level] === m && row.matches(":hover")) openChild(row, level, it);
+            }, 220);
+          }
         });
         row.addEventListener("click", (e) => {
           e.stopPropagation();
@@ -270,12 +290,11 @@ window.DT = window.DT || {};
       });
       (document.fullscreenElement || document.body).append(m);
       const r = m.getBoundingClientRect();
-      m.style.left = `${x + r.width > innerWidth - 6 ? Math.max(6, (level ? x - r.width - 6 : x - r.width)) : x}px`;
-      m.style.top = `${y + r.height > innerHeight - 6 ? Math.max(6, innerHeight - r.height - 6) : y}px`;
-      if(assetMenu){
-        const left=parent&&x+r.width>innerWidth-6?parent.getBoundingClientRect().left-r.width-2:x;
-        m.style.left=Math.max(6,Math.min(innerWidth-r.width-6,left))+"px";
-        m.style.top=Math.max(6,Math.min(innerHeight-r.height-6,y))+"px";
+      if (parent) m._fits = placeChild(m, parent);
+      else {
+        const left = x + r.width > innerWidth - 6 && !assetMenu ? x - r.width : x;
+        m.style.left = clamp(left,6,Math.max(6,innerWidth-r.width-6))+"px";
+        m.style.top = clamp(y,6,Math.max(6,innerHeight-r.height-6))+"px";
       }
       m._items = items;
       open.push(m);
@@ -290,11 +309,7 @@ window.DT = window.DT || {};
         const sync=()=>{
           if(!anchorVisible(anchor))return close();
           attachBox(menu,anchor);
-          for(const child of open.slice(1)){
-            const r=child._parent.getBoundingClientRect(),w=child.offsetWidth;
-            child.style.left=clamp(r.right+w+8<=innerWidth?r.right+2:r.left-w-2,6,Math.max(6,innerWidth-w-6))+"px";
-            child.style.top=clamp(r.top-5,6,Math.max(6,innerHeight-child.offsetHeight-6))+"px";
-          }
+          for(const child of open.slice(1)) placeChild(child,child._parent);
         };
         attachBox(menu,anchor);
         stop=trackLayer(menu,()=>anchor,sync);
@@ -311,6 +326,7 @@ window.DT = window.DT || {};
     function atElement(items, el) { const r = el.getBoundingClientRect(); show(items, r.left + 8, r.bottom + 2, el,true); }
     function key(e) {
       if (!open.length) return false;
+      clearHover();
       const m = open[open.length - 1];
       const rows = enabled(m);
       const cur = rows.findIndex((r) => r.classList.contains("on"));

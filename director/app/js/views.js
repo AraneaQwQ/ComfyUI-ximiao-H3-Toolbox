@@ -902,6 +902,7 @@
     }
   }
 
+  const canStop = j => ["waiting","submitting","queued","running"].includes(j.raw?.state || j.state);
   async function cancelBatch(seriesId) {
     DT.pop.close();
     const live = DT.live;
@@ -909,42 +910,17 @@
       const jobs = live ? (await DT.api.jobs()).jobs : DT.data.jobs.map(j => ({
         id:j.id, board:j.series, state:j.raw?.state || j.state
       }));
-      let request = null;
-      const confirmed = await new Promise(resolve => DT.dialog.open({
-        title:"取消生成任务？", width:460, icon:"pi-ban", tone:"warn",
-        body:`<div class="motion-switch" role="group" aria-label="取消范围"><button aria-pressed="true">当前剧集</button><button aria-pressed="false">全部剧集</button></div>
-          <p class="dlg-text" data-count aria-live="polite" style="margin-block:var(--s3)"></p>
-          <label class="dlg-text"><input type="checkbox" data-active> 同时取消提交中、已提交和正在生成的任务</label>
-          <p class="dlg-text" style="margin-top:var(--s3)">默认只取消等待中的任务。已生成版本和待核对任务保留。运行中的任务可能需要一点时间才能停止。</p>`,
-        buttons:[{label:"确认取消", kind:"primary", value:true, risky:true, disabled:true},
-                 {label:"返回", value:false, default:true}],
-        onClose:v => resolve(v === true),
-        init(root) {
-          const switches = root.querySelectorAll(".motion-switch button");
-          const active = root.querySelector("[data-active]"), ok = root.querySelector("[data-risky]");
-          let all = false;
-          function draw() {
-            switches.forEach((b,i) => b.setAttribute("aria-pressed", String(!!i === all)));
-            const scope = jobs.filter(j => all || j.board === seriesId);
-            const waiting = scope.filter(j => j.state === "waiting");
-            const busy = scope.filter(j => ["queued", "submitting", "running"].includes(j.state));
-            active.disabled = !busy.length;
-            const ids = (active.checked ? waiting.concat(busy) : waiting).map(j => j.id);
-            root.querySelector("[data-count]").textContent = `${all ? "全部剧集" : "当前剧集"}：等待 ${waiting.length} 项，提交或生成中 ${busy.length} 项。`;
-            ok.disabled = !ids.length;
-            ok.textContent = ids.length ? `确认取消 ${ids.length} 项` : "没有可取消的任务";
-            request = ids.length ? {board:all ? "*" : seriesId, ids, include_active:active.checked} : null;
-          }
-          switches.forEach((b,i) => b.onclick = () => {
-            if (all !== !!i) { all = !!i; active.checked = false; draw(); }
-          });
-          active.onchange = draw;
-          draw();
-        }
-      }));
-      if (!confirmed || !request) return;
+      const scope = jobs.filter(j => j.board === seriesId && canStop(j));
+      if (!scope.length) return DT.toast("本剧没有可中止的任务");
+      const waiting = scope.filter(j => j.state === "waiting").length;
+      const request = {board:seriesId,ids:scope.map(j=>j.id),include_active:true};
+      if (!await DT.confirm({
+        title:"中止本剧全部运行任务？",
+        body:`提交或生成中 ${scope.length-waiting} 项，等待中 ${waiting} 项。保留已生成版本和待核对任务，不影响其他剧集。`,
+        ok:"全部中止运行",danger:true
+      })) return;
       if (live !== DT.live || S()?.id !== seriesId) return DT.toast("剧集已切换，请重新打开队列");
-      if (!live) return DT.toast("预览模式，未取消任务");
+      if (!live) return DT.toast("预览模式，未中止实际任务");
       const result = await DT.api.cancelBatch(request);
       DT.toast(`已取消 ${result.cancelled} 项` + (result.skipped ? `，状态变化跳过 ${result.skipped} 项` : ""));
       await DT.sync.refreshJobs(true);
@@ -955,9 +931,19 @@
     const s = S();
     const icon = { running: "pi-spinner pi-spin", waiting: "pi-clock", failed: "pi-exclamation-triangle", blocked: "pi-ban", cancelled: "pi-times-circle", done: "pi-check-circle" };
     const body = h(`<div class="pop-body queue-pop"><div class="pop-title">任务队列</div><div class="q-list"></div>
-      <div class="pop-acts"><button class="btn sm is-ghost" data-qbatch>全部取消</button><button class="btn sm is-ghost" data-qclear="1">清除已结束</button></div></div>`);
+      <div class="pop-acts"><button class="btn sm is-ghost" data-qcheckall hidden>全部核对</button><button class="btn sm is-ghost" data-qbatch>全部中止运行</button><button class="btn sm is-ghost" data-qclear="1">清除已结束</button></div></div>`);
+    const checkable = j => j.series === s.id && j.raw?.state === "unconfirmed" && j.raw.prompt_id;
+    const expanded = new Set();
+    const measure = () => {
+      for (const el of body.querySelectorAll(".qj-note")) {
+        const toggle = el.nextElementSibling;
+        if (toggle?.hasAttribute("data-detail")) toggle.hidden = !el.classList.contains("is-open") && el.scrollHeight <= el.clientHeight + 1;
+      }
+    };
     const draw = () => {
       const jobs = DT.data.jobs.filter((j) => j.series === s.id);
+      body.querySelector("[data-qcheckall]").hidden = !jobs.some(checkable);
+      body.querySelector("[data-qbatch]").disabled = !jobs.some(canStop);
       body.querySelector(".q-list").innerHTML = jobs.length ? jobs.map((j) => {
         const g = M.seg(s, j.seg), live = j.state === "running" && DT.live ? DT.sync.liveInfo(j.seg) : null;
         const note = live ? live.text : DT.desk.refineWait(s,j)||j.note;
@@ -965,12 +951,54 @@
           : j.state === "running" || j.state === "waiting" ? `<button class="icon-btn sm" data-qc="${j.id}" data-tip="取消"><i class="pi pi-times"></i></button>`
           : ["failed", "blocked", "cancelled"].includes(j.state) ? `<button class="icon-btn sm" data-qr="${j.id}" data-tip="按原配置重试"><i class="pi pi-refresh"></i></button>` : "<span></span>";
         const symbol = j.raw?.state === "unconfirmed" ? "pi-question-circle" : icon[j.state] || "pi-circle";
-        return `<div class="qj is-${j.state}"><i class="pi ${symbol}"></i><button class="qj-main" ${j.state==="failed"?`data-qerror="${esc(j.id)}"`:`data-qgo="${esc(j.seg)}"`} ${g || j.state==="failed" ? "" : "disabled"}>
-          <b>${g ? `${M.no(s, g)} ` : ""}${esc(j.label)}</b><span class="t3">${esc(j.action)}${note ? ` · ${esc(note)}` : ""}</span>${j.state==="failed"?"<strong>查看错误详情 ›</strong>":""}</button>${act}</div>`;
+        const pending = j.raw?.state === "unconfirmed";
+        const status = pending ? "待核对" : ({failed:"失败", blocked:"被阻塞", cancelled:"已取消"})[j.state];
+        if(status){
+          const reason = String(j.raw?.error || note || "").replace(/^待核对\s*·\s*/, "").trim();
+          const failed = j.state === "failed", open = expanded.has(j.id);
+          const detail = reason && reason !== status ? `<p class="qj-note t3${open?" is-open":""}">${esc(reason)}</p>` : "";
+          return `<div class="qj qj-alert is-${pending?"unconfirmed":j.state}">
+            <i class="pi ${symbol}"></i>
+            <button class="qj-main" ${failed?`data-qerror="${esc(j.id)}"`:`data-qgo="${esc(j.seg)}"`} ${g||failed?"":"disabled"}>
+              <b>${g?`${M.no(s,g)} `:""}${esc(j.label)}</b>
+              <span class="t3">${esc(j.action)} · <strong>${status}</strong></span>
+            </button>${act}${detail}
+            ${failed?`<button class="qj-more" data-qerror="${esc(j.id)}">查看错误详情 ›</button>`:detail?`<button class="qj-more" data-detail="${esc(j.id)}" aria-expanded="${open}" ${open?"":"hidden"}>${open?"收起":"查看详情"}</button>`:""}
+          </div>`;
+        }
+        return `<div class="qj is-${j.state}"><i class="pi ${symbol}"></i><button class="qj-main" data-qgo="${esc(j.seg)}" ${g?"":"disabled"}>
+          <b>${g ? `${M.no(s,g)} ` : ""}${esc(j.label)}</b><span class="t3">${esc(j.action)}${note ? ` · ${esc(note)}` : ""}</span></button>${act}</div>`;
       }).join("") : `<p class="t3">队列是空的</p>`;
     };
     draw();
     body.addEventListener("click", async (e) => {
+      const more=e.target.closest("[data-detail]");
+      if(more){
+        const id=more.dataset.detail, open=!expanded.has(id);
+        if(open) expanded.add(id); else expanded.delete(id);
+        more.previousElementSibling.classList.toggle("is-open",open);
+        more.setAttribute("aria-expanded",String(open));
+        more.textContent=open?"收起":"查看详情";
+        DT.pop.reflow();
+        return;
+      }
+      const check = e.target.closest("[data-qcheckall]");
+      if (check) {
+        if (!DT.live) return DT.toast("预览模式，未提交核对");
+        const ids = DT.data.jobs.filter(checkable).map(j=>j.id);
+        check.disabled = true;
+        let count = 0;
+        try {
+          for (const id of ids) {
+            if (!DT.live || S()?.id !== s.id) break;
+            try { await DT.api.recheck(id); count++; } catch (err) { /* 状态可能已变化，继续其余任务 */ }
+          }
+          await DT.sync.refreshJobs(true);
+          DT.toast(`已提交核对 ${count} 项` + (count < ids.length ? `，未提交 ${ids.length-count} 项` : ""));
+        } catch (err) { DT.toast(err.message); }
+        finally { check.disabled = false; }
+        return;
+      }
       if (e.target.closest("[data-qbatch]")) return cancelBatch(s.id);
       const failed=e.target.closest("[data-qerror]");
       if(failed) return jobError(failed.dataset.qerror);
@@ -991,7 +1019,12 @@
       draw(); DT.pop.reflow();
     });
     const pop = DT.pop.open(anchor, body, { side: "bottom", align: "end", find: () => $("#desk .queue") });
-    if (pop) pop._redraw = draw;
+    if(pop){
+      pop._redraw=()=>{draw();measure()};
+      const observer=new ResizeObserver(()=>{if(!body.isConnected)observer.disconnect();else measure()});
+      observer.observe(body);
+      measure();
+    }
   }
 
   // ---------- series settings ----------
@@ -1110,11 +1143,11 @@
         const none = wf && wf.noLora;
         const line = (pass, name) => `<div class="st-group"><div class="st-gh"><b>${name}</b><span class="t3">${s.globalLoras[pass].length ? `${s.globalLoras[pass].length} 个` : "没有"}</span></div>
           ${s.globalLoras[pass].map((l, i) => `<div class="st-lrow${DT.data.loras.length && !DT.data.loras.includes(l.lora) ? " is-missing" : ""}"><button class="lora-search" data-search-pass="${pass}:${i}" title="${esc(l.lora)}">${esc(M.loraName(l.lora))} <i class="pi pi-angle-down"></i></button>
-          <input type="range" min="-2" max="2" step="0.05" value="${l.strength}" data-gl="${pass}:${i}"><b class="t2">${(+l.strength).toFixed(2)}</b>
+          ${DT.editor.weightFields(l,pass,i,true)}
           <button class="icon-btn sm" data-glrm="${pass}:${i}" data-tip="移除"><i class="pi pi-times"></i></button></div>`).join("")}
           <button class="btn sm st-add" data-search-pass="${pass}"><i class="pi pi-search"></i> 搜索添加 LoRA</button></div>`;
         el.innerHTML = `${turbo}${none ? `<p class="t3 st-note">这个工作流 API 没有“一采lora”“二采lora”加载器，不能挂辅助 LoRA。</p>`
-          : `<p class="t3 st-note">全局 LoRA 用在这部剧集的每一段；只在部分段落需要的，放到段落里。</p><div class="st-pair">${line("first", "一采")}${line("second", "二采")}</div>`}`;
+          : `<p class="t3 st-note">全局 LoRA 应用于每一段。<br>拖动滑块可在 -2～2 之间调节权重，每次变化 0.05。点击右侧数值框可直接输入 <span class="lr-hint">-10～10</span>，用方向键可微调 0.01。</p><div class="st-pair">${line("first", "一采")}${line("second", "二采")}</div>`}`;
       }
       if (t === "defaults") {
         el.replaceChildren(DT.editor.picturePanel(s, null));
@@ -1166,7 +1199,6 @@
       const rm = e.target.closest("[data-glrm]"); if (rm) { DT.history.push("移除全局 LoRA"); const [p, i] = rm.dataset.glrm.split(":"); s.globalLoras[p].splice(+i, 1); draw("lora"); DT.desk.refresh(); }
       if (e.target.closest("[data-turbo-reset]")) { DT.history.push("恢复 Turbo LoRA"); delete s.turbo; draw("lora"); DT.desk.render(); }
     });
-    body.addEventListener("input", (e) => { const gl = e.target.dataset.gl; if (gl) { const [p, i] = gl.split(":"); s.globalLoras[p][+i].strength = +e.target.value; e.target.nextElementSibling.textContent = (+e.target.value).toFixed(2); } });
     body.addEventListener("change", async (e) => {
       const t = e.target;
       if (t.dataset.context) {
@@ -1191,7 +1223,6 @@
         if (!turboChanged(s)) delete s.turbo;
         draw("lora"); DT.desk.render();
       }
-      if (t.dataset.gl) DT.desk.refresh();
     });
     draw(tab);
     const settingsDialog=DT.dialog.open({ resize:"settings", title: "剧集设置", sub: s.title, body, width: 820, cls: "series-settings",
@@ -1354,5 +1385,5 @@
     if(!path.length||path[0].parent) return DT.toast("找不到原接续版本");
     confirmRoute(s,path,path.at(-1),false);
   }
-  DT.views = { adoptHistory, handleRecovery, recoveryActions, jobError, open, close, preview, queue, seriesSettings, importWorkflow, workflowMenu, shortcuts, turboOf, turboChanged, current: () => viewName, refreshBoard: () => viewName === "board" && overview($("#fullview")) };
+  DT.views = { cancelBatch, canStop, adoptHistory, handleRecovery, recoveryActions, jobError, open, close, preview, queue, seriesSettings, importWorkflow, workflowMenu, shortcuts, turboOf, turboChanged, current: () => viewName, refreshBoard: () => viewName === "board" && overview($("#fullview")) };
 })();
