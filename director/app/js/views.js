@@ -533,10 +533,15 @@
   // Hold the outgoing frame until the standby video has decoded the requested frame.
   function preview() {
     const s = S();
+    const bySegment = new Map();
+    for (const c of s.cards) {
+      if (c.stage!=="final" || !c.video || c.pending || c.virtual || c.missing || c.single) continue;
+      if (!bySegment.has(c.seg)) bySegment.set(c.seg,[]);
+      bySegment.get(c.seg).push(c);
+    }
     const line = M.segments(s).map(g => {
       const original = M.cover(s,g);
-      const choices = s.cards.filter(c=>c.seg===g.id && c.stage==="final" && c.video &&
-        !c.pending && !c.virtual && !c.missing && !c.single);
+      const choices = bySegment.get(g.id) || [];
       if (original && !choices.includes(original)) choices.unshift(original);
       return {g, original, c:original, choices};
     });
@@ -550,7 +555,7 @@
       <div class="pvr-bg" aria-hidden="true"></div>
         <div class="pvr-cap"><b id="pvTitle"></b><span class="tag" id="pvStage"></span><span class="film-gap" data-gap></span><span class="sep"></span>
           <select class="field sm" aria-label="成片预览背景" data-pvr-backdrop><option value="fixed">固定背景</option><option value="fade">背景淡换</option></select>
-          <button class="btn" data-pv="pack" data-tip="分别打包片段，不拼接"><i class="pi pi-download"></i>片段 ZIP</button><button class="btn is-primary" data-tip="${draftsOnly ? "按顺序拼接草稿，导出一个视频" : "拼接精修正片，导出一个视频"}" data-pv="export"><i class="pi pi-file-export"></i>${draftsOnly ? "导出草稿" : "导出成片"}</button>
+          <button class="btn" data-pv="pack" data-tip="按正片或全部版本打包，不使用本次选版"><i class="pi pi-download"></i>片段 ZIP</button><button class="btn is-primary" data-tip="${draftsOnly ? "按顺序拼接草稿，导出一个视频" : "拼接精修正片，导出一个视频"}" data-pv="export"><i class="pi pi-file-export"></i>${draftsOnly ? "导出草稿" : "导出成片"}</button>
           ${DT.live ? `<button class="icon-btn" data-pv="open-export-folder" data-tip="打开导出文件夹" aria-label="打开导出文件夹"><i class="pi pi-folder-open"></i></button>` : ""}</div>
       <div class="pvr-stage"><video playsinline preload="auto"></video><video playsinline preload="auto"></video></div>
       <button class="icon-btn pvr-x" data-pv="close" data-tip="退出" data-kbd="Esc" aria-label="退出"><i class="pi pi-times"></i></button>
@@ -612,7 +617,7 @@
         else {
           vids.forEach(v=>{ v.removeAttribute("src"); delete v.dataset.src; v.load(); });
           root.querySelector("#pvStage").textContent="";
-          backdrop.replaceChildren();
+          ++bgRequest; backdrop.replaceChildren();
         }
       };
       film.append(row);
@@ -630,7 +635,11 @@
         tile.querySelector("img")?.remove();
         if(ok && c.img){ const img=new Image(); img.alt=""; img.src=DT.u.img(c); tile.prepend(img); }
         tile.dataset.tip=`第 ${M.no(s,g)} 段 · ${g.title||"未命名"} · ${c?"V"+M.takeNo(s,c):"未选择"}`;
-        if(ok){clips.push({g,c,i,start:total});total+=g.seconds;}
+        if(ok){
+          const seconds=Number.isFinite(c.filmSeconds) && c.filmSeconds>0 ? c.filmSeconds : g.seconds;
+          clips.push({g,c,i,start:total,seconds});
+          total+=seconds;
+        }
         const parent=c?.parent && M.card(s,c.parent);
         const mismatch=!!c && ((c.parent||null)!==(picks.get(g.after)||null) ||
           !!g.after && !picks.get(g.after) || !!c.parent && parent?.seg!==g.after);
@@ -641,6 +650,7 @@
       root.querySelector("[data-gap]").textContent=clips.length<line.length?`预览跳过 ${line.length-clips.length} 段`:"";
       const btn=root.querySelector('[data-pv="export"]');
       const draft=!line.some(x=>x.c?.stage==="final");
+      root.querySelector(".pl-bar").inert=!clips.length;
       btn.disabled=!clips.length;
       btn.lastChild.textContent=draft?"导出草稿":"导出成片";
       btn.dataset.tip=draft?"按顺序拼接草稿":"拼接所选精修版本";
@@ -765,7 +775,7 @@
     };
     const tick = () => {
       if (!clips.length) { raf=requestAnimationFrame(tick); return; }
-      const x = clips[k], v = cur(), now = x.start + Math.min(v.currentTime || 0, x.g.seconds);
+      const x = clips[k], v = cur(), now = x.start + Math.min(v.currentTime || 0, x.seconds);
       DT.player.paintTrack(root, now, total); DT.player.setPlayIcon(root, !v.paused);
       raf = requestAnimationFrame(tick);
     };
@@ -774,8 +784,8 @@
     const seek = (p) => {
       if(!clips.length)return;
       const t = clamp(p, 0, 1) * total;
-      let n = clips.findIndex((x) => t >= x.start && t < x.start + x.g.seconds); if (n < 0) n = clips.length - 1;
-      const time = Math.max(0, Math.min(t - clips[n].start, clips[n].g.seconds - 0.05));
+      let n = clips.findIndex((x) => t >= x.start && t < x.start + x.seconds); if (n < 0) n = clips.length - 1;
+      const time = Math.max(0, Math.min(t - clips[n].start, clips[n].seconds - 0.05));
       if (n !== k || !cur().getAttribute("src")) show(n, pending?.play ?? !cur().paused, time);
       else { cancelSwitch(); cur().currentTime = time; }
     };
@@ -832,7 +842,7 @@
     DT.player.bindTrack(root.querySelector(".pl-track"), { seek, duration: () => total });
     const onKey = (e) => {
       if (e.isComposing || DT.dialog.isOpen() || DT.menu.isOpen() || DT.pop.isOpen()) return;
-      if (e.target.closest?.("select") || (!clips.length && e.key!=="Escape" && e.key!=="Tab")) return;
+      if ((e.target.closest?.("select") || !clips.length) && e.key!=="Escape" && e.key!=="Tab") return;
       if (DT.u.cycleTab(e, root)) { wake(); return; }
       const v = cur();
       if (e.key === "Escape") { if (document.fullscreenElement) return; close(); }
@@ -849,7 +859,8 @@
     DT.preview.open = true;
     const untrack = DT.trackLayer?.(close);
     vids[1].classList.add("is-front"); front = 1;
-    if(clips.length) show(0); wake();
+    if(clips.length) show(0);
+    wake();
     DT.u.focus(root.querySelector(".pvr-x"));
   }
   DT.preview = { open: false };
@@ -875,6 +886,7 @@
       DT.toast(`正在导出 ${count} 段（无损直拷）…`, { ms: 60000 });
       try {
         await DT.sync.flush();
+        if(S()!==s) return DT.toast("剧集已切换，请重新打开成片预览");
         const options=draftOnly ? {variant:"draft"} : {skip_drafts:true};
         options.selection=line.map(({g,c,original})=>({
           shot:g.id, original:original?.id||null, clip:c?.id||null,

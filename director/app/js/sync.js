@@ -403,6 +403,7 @@ window.DT = window.DT || {};
     const c = {
       id: cid, takeNo: Number.isSafeInteger(card.take_no) && card.take_no > 0 ? card.take_no : null, imported: !!card.imported, seg: card.shot, parent: card.parent || null, stage, single: clip?.clip_stage === "single", at: created * 1000,
       img: api.route(clip?.thumbnail_url) || null, video: api.route(clip?.video_url) || null, draftVideo: stage === "final" ? variantUrl("一采") : null,
+      filmSeconds: Number(v[stage==="final" && clip?.clip_stage!=="single" ? "二采" : "一采"]?.duration_seconds) || null,
       draftSkipped: card.draft_video_skipped === true,
       times: card.took || {}, submitted: card.submitted_seeds || {},
       requested: card.submitted_settings || {},
