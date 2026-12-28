@@ -19,6 +19,7 @@ import tempfile
 import threading
 import inspect
 import re
+from .dimensions import latent_resolution
 from .asset_paths import checked_asset_dir
 from functools import wraps
 from dataclasses import dataclass, asdict, field
@@ -914,7 +915,7 @@ def save_clip_asset(
         created_at=time_display,
         frames=frame_count,
         duration_seconds=duration,
-        resolution=[video_cpu.shape[4] * 8, video_cpu.shape[3] * 8],  # Approximate pixel WxH
+        resolution=latent_resolution(video_cpu.shape),
         fps=fps,
         video_shape=list(video_cpu.shape),
         audio_shape=list(audio_cpu.shape) if audio_cpu is not None else None,

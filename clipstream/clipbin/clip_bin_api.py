@@ -15,6 +15,7 @@ try:
 except ImportError:
     folder_paths = None
 
+from .dimensions import display_dimensions
 from .clip_bin_manager import (
     get_project_dir,
     existing_project_dir,
@@ -369,7 +370,7 @@ def get_project_clips_api(project_name: str, variant_policy: str = "",
                 _persist_clip_entry(p_name, clip_id, c)
             enriched.update(fields)
         enriched["has_draft_video"] = bool((c.get("variants") or {}).get("一采", {}).get("has_video"))
-        enriched_clips.append(enriched)
+        enriched_clips.append(display_dimensions(enriched))
 
     return {
         "project_name": p_name,

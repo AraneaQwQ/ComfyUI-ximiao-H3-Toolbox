@@ -50,6 +50,7 @@ from ._shared import (
     _standardize_image_tensor,
     _standardize_audio_dict,
 )
+from .dimensions import latent_resolution
 from .clip_bin_manager import (
     get_project_dir,
     require_clip_kind,
@@ -205,7 +206,7 @@ def save_dual_clip_asset(
         vmeta = VariantMeta(has_latent=True)
         vmeta.frames = latent_steps_to_pixel_frames(video.shape[2])
         vmeta.duration_seconds = round(vmeta.frames / float(fps), 2)
-        vmeta.resolution = [video.shape[4] * 8, video.shape[3] * 8]
+        vmeta.resolution = latent_resolution(video.shape)
         vmeta.video_shape = list(video.shape)
         vmeta.audio_shape = list(audio_lat.shape) if audio_lat is not None else None
 
