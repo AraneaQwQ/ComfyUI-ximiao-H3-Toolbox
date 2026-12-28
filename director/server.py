@@ -107,6 +107,29 @@ def _export_clips(project, finals, *, draft=False):
                             output_name=("director_draft_" if draft else "director_") + uuid.uuid4().hex[:12] + ".mp4")
 
 
+def export_selection(board, options):
+    """Resolve this screening's choices on a copy, never change generation lineage."""
+    if "selection" not in options:
+        return board
+    items = options["selection"]
+    if not isinstance(items, list) or len(items) != len(board["shots"]):
+        raise Conflict("段落已变化，请重新打开成片预览。")
+    shots = []
+    for shot, item in zip(board["shots"], items):
+        if (not isinstance(item, dict) or item.get("shot") != shot["id"]
+                or item.get("original", False) != shot["take"] or "clip" not in item):
+            raise Conflict("正片或顺序已变化，请重新打开成片预览。")
+        cid = item["clip"]
+        if cid is not None:
+            card = board["cards"].get(cid) if isinstance(cid, str) and cid else None
+            if not card or card.get("shot") != shot["id"]:
+                raise Conflict("所选版本已不存在或不属于这一段，请重新选版。")
+        elif shot["take"]:
+            raise Conflict("不能遗漏已有正片的段落。")
+        shots.append(dict(shot, take=cid))
+    return dict(board, shots=shots)
+
+
 def export_board(board, clips, options, builder=_export_clips):
     finals, drafts = [], []
     for shot in board["shots"]:
@@ -396,7 +419,15 @@ def register_director_routes():
             # not move the covers, so it is not a reason to refuse the export.
             if b.get("edit_revision", b["revision"]) != data.get("revision"):
                 raise Conflict("正片线已改变，请刷新导出清单。")
-            return export_board(b, load_job_clips(b["project"], {s["take"] for s in b["shots"]}), data)
+            selected = export_selection(b, data)
+            ids = {s["take"] for s in selected["shots"] if s["take"]}
+            clips = load_job_clips(b["project"], ids)
+            if "selection" in data:
+                for shot, item in zip(selected["shots"], data["selection"]):
+                    cid = shot["take"]
+                    if cid and clips.get(cid, {}).get("clip_stage") != item.get("stage"):
+                        raise Conflict("所选版本已变化或不可用，请重新打开成片预览。")
+            return export_board(selected, clips, data)
         return ok(await asyncio.to_thread(build))
 
     def model_available(name):

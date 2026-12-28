@@ -1520,6 +1520,30 @@ class DirectorV2Tests(unittest.TestCase):
         with self.assertRaises(store_mod.StoreError):
             self.store.remove_card(self.bid, "a", b["edit_revision"])
 
+    def test_screening_versions_do_not_change_line(self):
+        from h3tb.director.server import export_board, export_selection
+        b = {"project":"P", "shots":[], "cards":{}}
+        for i in range(1,6):
+            sid = str(i)
+            b["shots"].append(dict(id=sid, title=sid, take=sid+"a" if i<4 else None))
+            for suffix in "ab":
+                b["cards"][sid+suffix] = dict(shot=sid, parent=str(i-1)+suffix if i>1 else None)
+        original = copy.deepcopy(b)
+        ids = ["1a","2b","3b","4a","5a"]
+        items = [dict(shot=g["id"], original=g["take"], clip=c) for g,c in zip(b["shots"],ids)]
+        selected = export_selection(b, {"selection":items})
+        clips = {cid:dict(clip_stage="dual") for cid in ids}
+        out = export_board(selected, clips, {}, lambda project, picked: list(picked))
+        self.assertEqual(out["file"], ids)
+        self.assertEqual(b, original)
+        self.assertIs(export_selection(b, {}), b)
+        for bad in (items[:-1], items[::-1], None, [None]+items[1:]):
+            with self.assertRaises(store_mod.Conflict):
+                export_selection(b, {"selection":bad})
+        for patch in (dict(clip="2a"),dict(clip=None),dict(clip="gone"),dict(original="1b"),dict(clip=[])):
+            with self.assertRaises(store_mod.Conflict):
+                export_selection(b, {"selection":[dict(items[0],**patch)]+items[1:]})
+
     def test_export_only_selected_finals_in_board_order(self):
         from h3tb.director.server import export_board
         b = self.store.load_board(self.bid)
