@@ -70,6 +70,42 @@ def board(**extra):
 
 
 class ComposeTests(unittest.TestCase):
+    def test_video_refs_compatibility(self):
+        template = copy.deepcopy(TEMPLATE)
+        template["41"] = {"class_type": "AmiaomiaoH3_SecondPassPrepare", "inputs": {}}
+        template["sample"]["inputs"]["latent_image"] = ["41", 0]
+        template["unused"] = copy.deepcopy(template["41"])
+        before = copy.deepcopy(template)
+        with TempDir() as root:
+            st = store_mod.Store(root)
+            st.save_template("缺少开关", template)
+            warnings = st.list_templates()[0]["optional"]["capabilities"]["warnings"]
+            self.assertTrue(any("keep_video_refs" in msg for msg in warnings))
+            self.assertNotIn("keep_video_refs", st.load_template("缺少开关")["prompt"]["41"]["inputs"])
+        slots = compose_mod.find_slots(template)
+        self.assertTrue(any("#41" in w and "keep_video_refs" in w for w in slots["capabilities"]["warnings"]))
+        for action in ("draft", "full", "refine"):
+            result = compose_mod.compose(template, board(), "s1", action,
+                {"t": {"stage_revision": "r"}}, {"s1": ["t"]})
+            self.assertIs(result["graph"]["41"]["inputs"]["keep_video_refs"], True)
+            self.assertEqual(result["graph"]["unused"]["inputs"], {})
+        self.assertEqual(template, before)
+        template["toggle"] = {"class_type": "easy boolean", "inputs": {"value": False}}
+        for value in (False, True, ["toggle", 0]):
+            template["41"]["inputs"]["keep_video_refs"] = value
+            result = compose_mod.compose(template, board(), "s1", "full", {}, {})
+            self.assertEqual(result["graph"]["41"]["inputs"]["keep_video_refs"], value)
+        for value in (None, "false", ["absent", 0]):
+            template["41"]["inputs"]["keep_video_refs"] = value
+            with self.assertRaisesRegex(compose_mod.ComposeError, "keep_video_refs"):
+                compose_mod.find_slots(template)
+
+    def test_missing_input_error(self):
+        item = {"type": "required_input_missing", "details": "keep_video_refs"}
+        msg = client_mod._error_text({"node_errors": {"41": {"errors": [item]}}})
+        self.assertIn("#41：缺少必填参数 keep_video_refs（保留参考视频）", msg)
+        self.assertIn("重新导出", msg)
+
     def test_global_steps_snapshot(self):
         template = copy.deepcopy(TEMPLATE)
         template["sigma"] = {"class_type":"AmiaomiaoH3_TwoPassSigmas","inputs":{"first_steps":7,"second_steps":4}}

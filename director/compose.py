@@ -222,7 +222,8 @@ def performance_slots(graph, phases):
                               ("release_text_encoder", release, "enabled")):
         if not node:
             continue
-        value = graph[node]["inputs"].get(field)
+        # Older API exports may omit the widget. Match SecondPassPrepare's default.
+        value = graph[node]["inputs"].get(field, True if key == "keep_video_refs" else None)
         source = upstream(node, field, "easy boolean")
         if source:
             value = graph[source]["inputs"].get("value")
@@ -309,6 +310,17 @@ def find_slots(graph: Dict[str, Any]) -> Dict[str, Any]:
     if _is_link(graph[slots["prompt"]]["inputs"].get("text")):
         raise ComposeError("「H3 提示词」的文本连着别的节点，导演台无法填写。请改成直接输入。")
     warnings = []
+    for nid, node in active.items():
+        if node["class_type"] != "AmiaomiaoH3_SecondPassPrepare":
+            continue
+        fields = node["inputs"]
+        if "keep_video_refs" not in fields:
+            warnings.append(f"二采准备 #{nid} 缺少 keep_video_refs，默认保留参考视频，已有二采设置优先。")
+        else:
+            value = fields["keep_video_refs"]
+            if not isinstance(value, bool) and not (_is_link(value) and value[0] in graph
+                                                    and type(value[1]) is int and value[1] >= 0):
+                raise ComposeError(f"二采准备 #{nid} 的 keep_video_refs（保留参考视频）值或连线无效，请检查开关并重新导出 API 工作流。")
     targets = _seed_targets(graph, samplers, warnings)
     slots["seeds"] = len(targets)
     slots["seed_targets"] = targets
@@ -477,6 +489,9 @@ def compose(template: Dict[str, Any], board: Dict[str, Any], shot_id: str, actio
         raise ComposeError(f"未知动作 {action}。")
     graph = copy.deepcopy(template)
     slots = find_slots(graph)
+    for node in _sampling_graph(graph, slots["saver"]).values():
+        if node["class_type"] == "AmiaomiaoH3_SecondPassPrepare":
+            node["inputs"].setdefault("keep_video_refs", True)
     shot = find_shot(board, shot_id)
     model_key, model_name = resolve_model(graph, board, shot, slots["saver"])
     if model_key and model_name != graph[model_key]["inputs"]["unet_name"]:

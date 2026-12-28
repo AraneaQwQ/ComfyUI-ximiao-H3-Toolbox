@@ -27,6 +27,12 @@ def _error_text(body: Dict[str, Any]) -> str:
     for nid, node in (body.get("node_errors") or {}).items():
         for item in node.get("errors") or []:
             reason = str(item.get("details") or item.get("message") or "")
+            if item.get("type") == "required_input_missing":
+                name = (item.get("extra_info") or {}).get("input_name") or item.get("details")
+                reason = "缺少必填参数" + (f" {name}" if name else "")
+                if name == "keep_video_refs":
+                    reason += "（保留参考视频）"
+                reason += "。请检查节点输入并重新导出或更换 API 工作流。"
             parts.append(reason)
             locations.setdefault(reason, []).append(f"#{nid} {node.get('class_type') or ''}".strip())
     out = []
