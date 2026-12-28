@@ -551,19 +551,27 @@
     const draftsOnly = line.every(x => !x.c || x.c.stage === "draft");
     const trigger = document.activeElement, desk = $("#desk"), wasInert = desk.inert;
     DT.pop.close(); DT.menu.close(); DT.toast.clear(); DT.player.pauseAll();
-    const root = h(`<div class="pvr" tabindex="-1" role="dialog" aria-modal="true" aria-label="预览成片">
+    const root = h(`<div class="pvr pv-work" tabindex="-1" role="dialog" aria-modal="true" aria-label="预览成片">
       <div class="pvr-bg" aria-hidden="true"></div>
-        <div class="pvr-cap"><b id="pvTitle"></b><span class="tag" id="pvStage"></span><span class="film-gap" data-gap></span><span class="sep"></span>
-          <select class="field sm" aria-label="成片预览背景" data-pvr-backdrop><option value="fixed">固定背景</option><option value="fade">背景淡换</option></select>
+        <div class="pvr-cap"><strong>成片预览</strong><b id="pvTitle"></b><span class="tag" id="pvStage"></span><span class="film-gap" data-gap></span><span class="sep"></span>
+          <button class="btn sm" data-panel><i class="pi pi-th-large"></i>版本栏</button><select class="field sm" aria-label="成片预览背景" data-pvr-backdrop><option value="fixed">固定背景</option><option value="fade">背景淡换</option></select>
           <button class="btn" data-pv="pack" data-tip="按正片或全部版本打包，不使用本次选版"><i class="pi pi-download"></i>片段 ZIP</button><button class="btn is-primary" data-tip="${draftsOnly ? "按顺序拼接草稿，导出一个视频" : "拼接精修正片，导出一个视频"}" data-pv="export"><i class="pi pi-file-export"></i>${draftsOnly ? "导出草稿" : "导出成片"}</button>
           ${DT.live ? `<button class="icon-btn" data-pv="open-export-folder" data-tip="打开导出文件夹" aria-label="打开导出文件夹"><i class="pi pi-folder-open"></i></button>` : ""}</div>
       <div class="pvr-stage"><video playsinline preload="auto"></video><video playsinline preload="auto"></video></div>
       <button class="icon-btn pvr-x" data-pv="close" data-tip="退出" data-kbd="Esc" aria-label="退出"><i class="pi pi-times"></i></button>
       <div class="pvr-ui">
         ${DT.player.barHtml({ loop: false })}
-        <div class="pv-choice-note">下方选版仅用于本次预览和拼接，不改变正片。<span role="status"></span></div>
+      </div>
+      <aside class="pv-side" aria-label="版本栏">
+        <header><strong></strong><button class="icon-btn sm" data-fold-side aria-label="收起版本栏"><i class="pi pi-angle-double-right"></i></button></header>
+        <div class="pv-tabs"><button data-filter="all"></button><button data-filter="fav"></button></div>
+        <div class="pv-grid"></div>
+        <footer><button class="btn sm is-ghost" data-reset>恢复正片</button><label>卡片 <input aria-label="版本卡片缩放" type="range" min="60" max="180" step="10" data-zoom="versions"><output></output></label></footer>
+      </aside>
+      <section class="pv-bottom">
+        <header><strong>段落编排</strong><small data-pv-count></small><span class="pv-hint">选版仅用于本次预览和拼接</span><span role="status"></span><label>缩放 <input aria-label="段落缩放" type="range" min="60" max="180" step="10" data-zoom="strip"><output></output></label></header>
         <div class="pvr-film"></div>
-      </div></div>`);
+      </section></div>`);
     document.body.append(root);
     desk.inert = true;
     requestAnimationFrame(() => root.classList.add("on"));
@@ -595,34 +603,99 @@
       if(clips.length) updateBackdrop(DT.u.img(clips[k].c));
     });
     const film=root.querySelector(".pvr-film");
-    const filmRows=line.map(({g,choices,original},i)=>{
-      const row=h(`<div class="pv-choice" style="flex:${g.seconds} 0 ${Math.max(110,g.seconds*18)}px">
-        <button class="pvr-seg" data-pi="${i}"><span><b>${M.no(s,g)}</b>${esc(g.title||"未命名")}</span></button>
-        <select class="field sm" aria-label="第 ${M.no(s,g)} 段选版"></select></div>`);
-      const select=row.querySelector("select");
-      if (!original) select.add(new Option(choices.length?"选择版本":"暂无版本",""));
-      for (const c of choices) {
-        const label=`V${M.takeNo(s,c)} · ${c.stage==="draft"?"草稿":"精修"}${c===original?" ✓":""}`;
-        select.add(new Option(label,c.id,false,c===original));
-      }
-      select.disabled=select.options.length<2;
-      select.onchange=()=>{
-        const c=choices.find(v=>v.id===select.value)||null;
-        if (!c && original) return;
-        line[i].c=c;
-        cur().pause(); cancelSwitch(); cancelGrab(); cancelAnimationFrame(warm);
-        rebuild();
-        k=Math.max(0,clips.findIndex(x=>x.i===i));
-        if (clips.length) show(k,false);
-        else {
-          vids.forEach(v=>{ v.removeAttribute("src"); delete v.dataset.src; v.load(); });
-          root.querySelector("#pvStage").textContent="";
-          ++bgRequest; backdrop.replaceChildren();
-        }
+    const side=root.querySelector(".pv-side"), grid=side.querySelector(".pv-grid");
+    const narrow=matchMedia("(max-width:760px)");
+    let selected=0, favorites=false;
+    function panel(open){
+      side.hidden=!open;
+      root.classList.toggle("pv-wide",!open);
+      root.querySelector("[data-panel]").setAttribute("aria-pressed",String(open));
+    }
+    panel(!narrow.matches);
+    root.querySelector("[data-panel]").onclick=()=>panel(side.hidden);
+    side.querySelector("[data-fold-side]").onclick=()=>panel(false);
+    for(const input of root.querySelectorAll("[data-zoom]")){
+      const name=input.dataset.zoom,key="dt.pvr."+name;
+      input.value=100;
+      try{input.value=localStorage.getItem(key)||100;}catch{}
+      const paint=()=>{
+        root.style.setProperty("--pv-"+name,(name==="strip"?1.48:1.37)*input.value+"px");
+        input.nextElementSibling.textContent=input.value+"%";
+        DT.paintRange(input);
       };
+      input.oninput=paint;
+      input.onchange=()=>{try{localStorage.setItem(key,input.value);}catch{}};
+      paint();
+    }
+    film.addEventListener("wheel",e=>{
+      if(e.ctrlKey||!e.deltaY||Math.abs(e.deltaX)>Math.abs(e.deltaY)||film.scrollWidth<=film.clientWidth)return;
+      film.scrollLeft+=e.deltaY*(e.deltaMode?24:1);
+      e.preventDefault();
+    },{passive:false});
+    function tileImage(c){
+      return c?.img ? `<img loading="lazy" src="${esc(DT.u.img(c))}" alt="">` : '<i class="pi pi-video"></i>';
+    }
+    function drawSide(reset=false){
+      const {g,c,choices,original}=line[selected];
+      const starred=choices.filter(v=>DT.desk.isFavorite(s,g,v.id));
+      const list=favorites?starred:choices;
+      side.querySelector("strong").textContent=`第 ${M.no(s,g)} 段 · ${g.title||"未命名"}`;
+      for(const b of side.querySelectorAll("[data-filter]")){
+        const fav=b.dataset.filter==="fav";
+        b.setAttribute("aria-pressed",String(fav===favorites));
+        b.textContent=fav?`★ 收藏 ${starred.length}`:`全部 ${choices.length}`;
+        b.onclick=()=>{favorites=fav;drawSide(true)};
+      }
+      const scroll=grid.scrollTop;
+      grid.innerHTML=list.map(v=>`<button class="pv-take" data-version="${esc(v.id)}" aria-pressed="${v===c}">
+        <div>${tileImage(v)}${starred.includes(v)?'<i class="pi pi-star-fill"></i>':""}${v===c?'<em>已选</em>':""}</div>
+        <span>V${M.takeNo(s,v)} ${v.stage==="draft"?"草稿":"精修"}${v===original?"<b>正片</b>":""}</span></button>`).join("") ||
+        `<p class="t3">${favorites?"本段暂无收藏，可切回「全部」查看。":"本段暂无可用版本"}</p>`;
+      grid.scrollTop=reset?0:scroll;
+      const restore=side.querySelector("[data-reset]");
+      restore.textContent=original?"恢复本段正片":"清除本段选择";
+      restore.disabled=c===original;
+      restore.onclick=()=>pick(original);
+    }
+    grid.onclick=e=>{
+      const button=e.target.closest("[data-version]");
+      if(!button)return;
+      const c=line[selected].choices.find(v=>v.id===button.dataset.version);
+      if(c)pick(c);
+    };
+    function focusShot(i){
+      const changed=i!==selected;
+      selected=i;
+      filmRows.forEach((el,n)=>el.classList.toggle("pv-current",n===i));
+      filmRows[i].scrollIntoView({inline:"nearest",block:"nearest"});
+      if(changed){favorites=false;drawSide(true);}
+    }
+    function pick(c){
+      const i=selected;
+      line[i].c=c;
+      cur().pause();cancelSwitch();cancelGrab();cancelAnimationFrame(warm);
+      rebuild();drawSide();
+      k=Math.max(0,clips.findIndex(x=>x.i===i));
+      if(narrow.matches && c)panel(false);
+      if(c?.video)show(k,false);
+      else clearFrame();
+    }
+    function clearFrame(){
+      cancelSwitch();cancelGrab();cancelAnimationFrame(warm);
+      vids.forEach(v=>{v.pause();v.removeAttribute("src");delete v.dataset.src;v.load()});
+      root.querySelector("#pvStage").textContent="";
+      root.querySelector("#pvTitle").textContent="请为本段选择版本";
+      ++bgRequest;backdrop.replaceChildren();
+    }
+    const filmRows=line.map(({g},i)=>{
+      const row=h(`<div class="pv-choice"><button class="pvr-seg" data-pi="${i}"></button><div class="pv-caption"></div></div>`);
+      const linked=i>0 && g.after===line[i-1].g.id;
+      if(linked)row.classList.add("pv-linked");
+      if(line[i+1]?.g.after===g.id)row.classList.add("pv-next");
       film.append(row);
       return row;
     });
+    focusShot(0);drawSide(true);
     function rebuild(){
       clips.length=0; total=0;
       const picks=new Map(line.map(x=>[x.g.id,x.c?.id]));
@@ -630,10 +703,9 @@
       line.forEach(({g,c},i)=>{
         const row=filmRows[i], tile=row.querySelector("button");
         const ok=!!c?.video;
-        tile.disabled=!ok;
         tile.className="pvr-seg "+(ok?"is-"+c.stage:"is-none");
-        tile.querySelector("img")?.remove();
-        if(ok && c.img){ const img=new Image(); img.alt=""; img.src=DT.u.img(c); tile.prepend(img); }
+        tile.innerHTML=`${ok?tileImage(c):'<i class="pi pi-plus"></i>'}<span><b>${M.no(s,g)}</b>${esc(g.title||"未命名")}</span>`;
+        row.querySelector(".pv-caption").innerHTML=`${c?"V"+M.takeNo(s,c):"待选择"}<small>${line[i].choices.length} 版</small>`;
         tile.dataset.tip=`第 ${M.no(s,g)} 段 · ${g.title||"未命名"} · ${c?"V"+M.takeNo(s,c):"未选择"}`;
         if(ok){
           const seconds=Number.isFinite(c.filmSeconds) && c.filmSeconds>0 ? c.filmSeconds : g.seconds;
@@ -646,7 +718,8 @@
         row.classList.toggle("pv-break",mismatch);
         if(mismatch)warnings.push(M.no(s,g));
       });
-      root.querySelector(".pv-choice-note span").textContent=warnings.length?` 第 ${warnings.join("、")} 段接续来源不同，请预览衔接。`:"";
+      root.querySelector("[data-pv-count]").textContent=`${line.length} 段 · ${DT.u.mmss(total)}`;
+      root.querySelector(".pv-bottom [role=status]").textContent=warnings.length?` 第 ${warnings.join("、")} 段接续来源不同，请预览衔接。`:"";
       root.querySelector("[data-gap]").textContent=clips.length<line.length?`预览跳过 ${line.length-clips.length} 段`:"";
       const btn=root.querySelector('[data-pv="export"]');
       const draft=!line.some(x=>x.c?.stage==="final");
@@ -752,8 +825,8 @@
         updateBackdrop(DT.u.img(x.c));
         root.querySelector("#pvTitle").textContent = `第 ${M.no(s, x.g)} 段 · ${x.g.title || "未命名"}`;
         const st = root.querySelector("#pvStage"); st.className = `tag is-${x.c.stage === "final" ? "final" : "draft"}`; st.textContent = x.c.stage === "final" ? "精修" : "草稿";
-        root.querySelectorAll(".pvr-seg").forEach((el) => el.classList.toggle("is-now", +el.dataset.pi === x.i));
-        root.querySelector(`.pvr-seg[data-pi="${x.i}"]`)?.scrollIntoView({ inline: "nearest", block: "nearest" });
+        focusShot(x.i);
+
         };
         if (b.requestVideoFrameCallback) {
           swap.frame = b.requestVideoFrameCallback(reveal);
@@ -791,6 +864,7 @@
     };
     const toggle = () => {
       const v = cur();
+      if (!pending && !v.getAttribute("src")) return show(k);
       if (pending) { pending.play = !pending.play; if (!pending.play) v.pause(); }
       else if (v.paused) v.play().catch(() => {});
       else v.pause();
@@ -819,6 +893,14 @@
       if (b === "pack") return DT.desk.packClips(s);
       if (b === "export") return exportFilm(line.map(x=>({...x})));
       if (b === "open-export-folder") return openExportFolder(s.id);
+      const tile=e.target.closest(".pv-choice");
+      if(tile){
+        const i=Number(tile.querySelector("[data-pi]").dataset.pi);
+        const n=clips.findIndex(x=>x.i===i);
+        cur().pause();focusShot(i);panel(true);
+        if(n<0)clearFrame();else show(n,false);
+        return;
+      }
       if(!clips.length)return;
       const pl = e.target.closest("[data-pl]");
       if (pl) {
@@ -830,7 +912,7 @@
         else if (q === "full") DT.player.toggleFull(root);
         return;
       }
-      const sg = e.target.closest("[data-pi]"); if (sg && !sg.disabled) return show(clips.findIndex((x) => x.i === +sg.dataset.pi));
+
       if (e.target.closest(".pvr-stage")) toggle();
     });
     root.addEventListener("contextmenu", (e) => {
@@ -841,6 +923,7 @@
     });
     DT.player.bindTrack(root.querySelector(".pl-track"), { seek, duration: () => total });
     const onKey = (e) => {
+      if (e.target.matches?.("[data-zoom]") && e.key.startsWith("Arrow")) return;
       if (e.isComposing || DT.dialog.isOpen() || DT.menu.isOpen() || DT.pop.isOpen()) return;
       if ((e.target.closest?.("select") || !clips.length) && e.key!=="Escape" && e.key!=="Tab") return;
       if (DT.u.cycleTab(e, root)) { wake(); return; }
@@ -859,7 +942,7 @@
     DT.preview.open = true;
     const untrack = DT.trackLayer?.(close);
     vids[1].classList.add("is-front"); front = 1;
-    if(clips.length) show(0);
+    if(clips.length) {focusShot(clips[0].i);show(0,false);}
     wake();
     DT.u.focus(root.querySelector(".pvr-x"));
   }

@@ -2360,5 +2360,5 @@
     return false;
   }
 
-  DT.desk = { refineWait, refineChain, pickRange,paintBatch,cancelBatch,linkMenu,changeLinks,cardMenu, routeMenu, packClips, render, bind, key, refresh, redraw, redrawStatus, paintLive, renderSide, renderInspector, renderQueue, selectSeg, setView, openStack, pickCover, segMenu, setLink, ui, STATUS, markSaved, hlPrompt, cardAction };
+  DT.desk = { isFavorite, refineWait, refineChain, pickRange,paintBatch,cancelBatch,linkMenu,changeLinks,cardMenu, routeMenu, packClips, render, bind, key, refresh, redraw, redrawStatus, paintLive, renderSide, renderInspector, renderQueue, selectSeg, setView, openStack, pickCover, segMenu, setLink, ui, STATUS, markSaved, hlPrompt, cardAction };
 })();
