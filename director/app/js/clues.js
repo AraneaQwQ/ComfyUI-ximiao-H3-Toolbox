@@ -204,11 +204,11 @@
         preview(new Map(shots.map((g,i)=>[g.id,picks[i]?.c.id])));
       }else if("tiny" in d){
         const n=active;
-        b.disabled=true;b.textContent="正在解码…";
+        b.disabled=true;b.textContent="正在解码…";b.nextElementSibling.textContent="首次约需 20 秒";
         try{
           const url=await proxy(s,n.c);
           if(b.isConnected&&root.open&&!big.open)expand(url,title(n)+" · 轻量草稿");
-          b.textContent="播放轻量草稿";
+          b.textContent="播放轻量草稿";b.nextElementSibling.textContent="静音轻量预览，仅供参考";
         }catch(err){b.nextElementSibling.textContent=err.message;b.textContent="重试快速预览"}
         finally{b.disabled=false}
       }

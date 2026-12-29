@@ -1,3 +1,5 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import sys
 import types
 import unittest
@@ -8,6 +10,21 @@ from director import server, tiny_preview
 
 
 class TinyPreview(unittest.IsolatedAsyncioTestCase):
+    def test_source_scope(self):
+        for cards in ({}, {"c1": {"imported": True}}):
+            with self.assertRaises(ValueError):
+                tiny_preview.source({"cards": cards}, "c1")
+
+    def test_only_first_pass(self):
+        with TemporaryDirectory() as root:
+            folder = Path(root)
+            (folder / "latent_二采.safetensors").touch()
+            with self.assertRaisesRegex(ValueError, "已清理"):
+                tiny_preview.latent_path(folder)
+            expected = folder / "latent_一采.safetensors"
+            expected.touch()
+            self.assertEqual(tiny_preview.latent_path(folder), expected)
+
     def test_busy(self):
         for queue in (([1], []), ([], [1])):
             q = types.SimpleNamespace(get_current_queue_volatile=lambda: queue)

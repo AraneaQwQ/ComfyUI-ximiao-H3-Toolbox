@@ -8,13 +8,17 @@ _lock = threading.Lock()
 
 
 def source(board, cid):
-    from ..clipstream.clipbin.clip_bin_manager import existing_project_dir, get_base_bin_dir
-    from ..clipstream.clipbin.asset_paths import checked_asset_dir
     card = board["cards"].get(cid)
     if not card or card.get("imported"):
         raise ValueError("这张卡没有可用的一采数据。")
+    from ..clipstream.clipbin.clip_bin_manager import existing_project_dir, get_base_bin_dir
+    from ..clipstream.clipbin.asset_paths import checked_asset_dir
     project = existing_project_dir(board["project"])
     folder = checked_asset_dir(get_base_bin_dir(), project, cid)
+    return latent_path(folder)
+
+
+def latent_path(folder):
     path = Path(folder) / "latent_一采.safetensors"
     if not path.is_file() or path.is_symlink() or path.resolve().parent != Path(folder).resolve():
         raise ValueError("一采数据已清理或不可用。")
