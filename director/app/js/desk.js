@@ -602,6 +602,7 @@
     const s = S(), c = M.card(s, cid);
     if (!c) return;
     if (a === "look") return lookCard(g, c);
+    if (a === "draft-play" && c.stage === "draft") return lookCard(g,c);
     if (a === "draft-play" && c.draftVideo) {
       return DT.player.quickLook({title:"来源草稿",sub:g.title,src:c.draftVideo,poster:DT.u.img(c),
         context:{segTitle:g.title,stage:"draft"}});
@@ -1060,6 +1061,29 @@
     ui.pmode="play";ui.ab=null;
     renderInspector();
   }
+  function draftControls(s,g,c) {
+    if (!c) {
+      const job=DT.data.jobs.find(j=>j.series===s.id && j.seg===g.id && j.raw?.action==="refine" &&
+        ["waiting","queued","submitting","running"].includes(j.raw.state));
+      c=job ? M.card(s,job.raw.refine_take||g.cover) : M.allTakes(s,g).find(v=>v.pending && !v.virtual && v.stage==="draft");
+    }
+    if (!c) return "";
+    const firstDraft = c.stage === "draft";
+    const draftOwner = firstDraft ? c : M.card(s,c.draftOrigin);
+    const draftPlayable = firstDraft ? c.video : c.draftVideo;
+    const refining = c.pending || (g.job && DT.data.jobs.some(j => j.series===s.id && j.seg===g.id &&
+      j.raw?.refine_again && j.raw.refine_take===c.id && ["waiting","queued","running","submitting"].includes(j.raw.state)));
+    const draftAction = DT.sync.recoveryCard(c) ? "待核对" : refining ? (g.job==="queued"?"已排队":"精修中…") : firstDraft?"精修":"精修为新版";
+    return (firstDraft || (c.canRefineAgain && c.stage==="final")) && !c.missing ? `<div class="source-draft" data-source-id="${esc(c.id)}">
+        <strong>${firstDraft?"当前草稿":"来源草稿"}${draftOwner?" · V"+M.takeNo(s,draftOwner):""}</strong>
+        <div class="draft-preview-group">
+          <button class="btn sm" data-cact="draft-play" ${draftPlayable?"":`disabled title="${c.draftSkipped?"草稿未解码，仍可精修为新版":"暂无草稿视频"}" aria-label="预览草稿，${c.draftSkipped?"未解码":"暂无视频"}"`}><i class="pi pi-play"></i>预览草稿</button>
+          <span class="t3">${draftPlayable?"可播放":c.draftSkipped?"未解码":"无视频"}</span>
+        </div>
+        <button class="btn sm draft-submit ${firstDraft?"is-primary":""}" data-cact="${firstDraft?"refine":"draft-refine"}" ${g.job||c.pending||c.imported||!M.stack(s,g).includes(c)?"disabled":""} data-tip="${firstDraft?"精修当前草稿":"复用一采，另存精修版本"}"><i class="pi pi-sparkles"></i>${draftAction}</button>
+      </div>`:"";
+  }
+
   function versionStrip(s,g,c) {
     const list = M.allTakes(s,g);
     if (!list.length && !c) return "";
@@ -1180,7 +1204,7 @@
     if (!c) {
       const st = st0;
       // Empty states always offer the next step (§4.9).
-      el.innerHTML = `${head}<div class="insp-body" id="inspBody">${versionStrip(s,g,c)}<div class="insp-empty">
+      el.innerHTML = `${head}<div class="insp-body" id="inspBody">${versionStrip(s,g,c)}${draftControls(s,g,null)}<div class="insp-empty">
         ${st === "running" ? (DT.live ? `<div class="live" id="livePanel"></div>` : `<i class="pi pi-spinner pi-spin"></i><p>正在生成 · 精修阶段 42%</p><div class="bar"><i style="width:42%"></i></div>`)
           : DT.sync.recovery(s,g) ? `<i class="pi pi-question-circle"></i><p>${DT.sync.recoveryLabel(DT.sync.recovery(s,g))}</p>`
           : st === "queued" ? `<i class="pi pi-clock"></i><p>排队中，等上一段完成后开始</p>`
@@ -1191,7 +1215,7 @@
       if (st === "running") paintLive();
       return;
     }
-    if (c.virtual) { el.innerHTML = `${head}<div class="insp-body" id="inspBody">${versionStrip(s,g,c)}<div class="insp-empty">${c.pending ? `<i class="pi pi-clock"></i><p>这张卡还在生成</p>` : failHtml(s, g)}</div></div>${rail}`; el.dataset.card = ""; return; }
+    if (c.virtual) { el.innerHTML = `${head}<div class="insp-body" id="inspBody">${versionStrip(s,g,c)}${draftControls(s,g,null)}<div class="insp-empty">${c.pending ? `<i class="pi pi-clock"></i><p>这张卡还在生成</p>` : failHtml(s, g)}</div></div>${rail}`; el.dataset.card = ""; return; }
     if (DT.live && !c._rec && !c.missing) {
       if (!c._recError) {
         if (!keep) el.innerHTML = `${head}<div class="insp-body" id="inspBody">${versionStrip(s,g,c)}<div class="insp-player"><div class="skel" style="aspect-ratio:${c.size1 ? `${c.size1[1]}/${c.size1[0]}` : "9/16"}"></div></div><div class="skel skel-line"></div><div class="skel skel-block"></div></div>${rail}`;
@@ -1294,11 +1318,7 @@
     const recOpen = !!ui.recOpen;
     const markup = `${head}<div class="insp-body" id="inspBody">
       ${versionStrip(s,g,c)}
-      ${c.canRefineAgain && c.stage==="final" && !c.missing ? `<div class="source-draft">
-        <strong>来源草稿${M.card(s,c.draftOrigin)?" · V"+M.takeNo(s,M.card(s,c.draftOrigin)):""}</strong>
-        ${c.draftVideo?'<button class="btn sm" data-cact="draft-play"><i class="pi pi-play"></i>播放草稿</button>':'<span class="t3">'+(c.draftSkipped?'未解码':'无预览视频')+'</span>'}
-        <button class="btn sm" data-cact="draft-refine" ${g.job||!M.stack(s,g).includes(c)?"disabled":""} data-tip="复用一采，另存精修版本"><i class="pi pi-sparkles"></i>精修为新版</button>
-      </div>`:""}
+      ${draftControls(s,g,c)}
       <div class="clip-actions">${c.video ? `<div class="seg insp-mode" role="group" aria-label="预览方式"><button data-pmode="play" aria-pressed="${ui.pmode !== "compare" && !ab}"><i class="pi pi-play"></i>播放</button><button data-pmode="ab" aria-pressed="${ab}" ${readyAB?"":'disabled title="本段需要两个可播放版本"'}>快捷 A/B</button><button data-pmode="compare" aria-pressed="${ui.pmode === "compare"}"><i class="pi pi-arrows-h"></i>多来源</button></div>` : ""}
       <button class="btn sm" data-act="clip-download" ${clipFile(s,g,c).url?"":'disabled title="当前版本没有可下载视频"'}><i class="pi pi-download"></i> 下载${ab?" V"+(idx+1):"当前版本"}</button></div>
       <div class="insp-player" id="inspPlayer"></div>
@@ -1335,8 +1355,7 @@
         ${inputs || skipped.length ? `<details data-fold data-open="false"><summary>本次输入</summary><div class="fold-body ir-kvs" hidden>${inputs}${skipped.length ? kv("未出场", skipped.map(r => r.name || r.filename || r.segment_id).join("、")) : ""}</div></details>` : ""}
         </div></div></details>
       <div class="insp-acts">
-        ${DT.sync.recoveryCard(c) ? DT.sync.recoveryLabel(DT.sync.recoveryCard(c)) : c.pending ? (g.job==="queued" ? `<span class="t3"><i class="pi pi-clock"></i> ${refineWait(s,DT.data.jobs.find(j=>j.series===s.id&&j.seg===g.id&&j.state==="waiting"))||"精修已排队"}</span>` : '<span class="t3"><i class="pi pi-spinner pi-spin"></i> 正在精修</span>') : cover ? (c.stage === "draft" ? `<button class="btn is-primary" data-cact="refine"><i class="pi pi-sparkles"></i>精修</button>` : "") : !M.stack(s,g).includes(c) && canAdopt(c) ? `<button class="btn is-primary" data-cact="cover" ${g.job?"disabled":""}><i class="pi pi-check"></i>采纳历史版本…</button>` : ""}
-        ${!cover && c.stage === "draft" && !c.pending && !c.imported && M.stack(s,g).includes(c) ? `<button class="btn" data-cact="refine">精修</button>` : ""}
+        ${DT.sync.recoveryCard(c) ? DT.sync.recoveryLabel(DT.sync.recoveryCard(c)) : c.pending ? (g.job==="queued" ? `<span class="t3"><i class="pi pi-clock"></i> ${refineWait(s,DT.data.jobs.find(j=>j.series===s.id&&j.seg===g.id&&j.state==="waiting"))||"精修已排队"}</span>` : '<span class="t3"><i class="pi pi-spinner pi-spin"></i> 正在精修</span>') : !cover && !M.stack(s,g).includes(c) && canAdopt(c) ? `<button class="btn is-primary" data-cact="cover" ${g.job?"disabled":""}><i class="pi pi-check"></i>采纳历史版本…</button>` : ""}
         <button class="btn" data-cact="load" data-tip="把这张卡的提示词、出场、LoRA 和画面参数填回编辑区">用这张的参数</button>
         <button class="icon-btn" data-cact="more" data-tip="更多"><i class="pi pi-ellipsis-h"></i></button></div>
     </div>${rail}`;
@@ -2184,7 +2203,7 @@
       if (act === "copy-error") { navigator.clipboard?.writeText(S().cards.filter((c) => c.seg === cur().id && c.error).pop()?.error || ""); return DT.toast("已复制报错"); }
       const cact = t.closest("[data-cact]")?.dataset.cact;
       if (cact) {
-        const cid = $("#insp").dataset.card;
+        const cid = t.closest(".source-draft")?.dataset.sourceId || $("#insp").dataset.card;
         if (cact === "more") return DT.menu.atElement(cardMenu(cur(), cid), t.closest("[data-cact]"));
         return cardAction(cact, cur(), cid);
       }
