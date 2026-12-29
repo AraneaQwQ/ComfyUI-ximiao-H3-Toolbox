@@ -79,6 +79,10 @@ def load_job_clips(project: str, clip_ids=None, *, video_stats=False) -> Dict[st
                                "director_prompts": card.get("director_prompts") or {},
                                "stage_recipe": card.get("stage_recipe"), "seed": card.get("seed"),
                                "seeds": card.get("seeds"), "parent_clip_id": parent if parent and parent.startswith("clip_") else None}
+                result[cid]["refined_from"] = card.get("refined_from")
+                result[cid]["can_refine_again"] = bool(stage == "dual" and not card.get("locked")
+                    and card.get("stage_recipe") and card.get("stage_revision")
+                    and os.path.isfile(os.path.join(directory, cid, "latent_一采.safetensors")))
                 result[cid]["first_shape"] = ((card.get("variants") or {}).get("一采") or {}).get("video_shape")
                 result[cid]["second_shape"] = ((card.get("variants") or {}).get("二采") or {}).get("video_shape")
                 result[cid]["gen_meta"] = card.get("gen_meta")

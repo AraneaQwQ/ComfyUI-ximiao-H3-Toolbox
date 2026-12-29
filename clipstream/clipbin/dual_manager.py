@@ -307,7 +307,9 @@ def save_stage_asset(project_name, *, plan, context, workflow_mode, **kwargs):
     stage = plan["stage"]
     project_dir = get_project_dir(project_name)
     old = get_stage_card(project_name, plan["clip_id"], plan["revision"]) if stage == "second" else None
-    target_id = old["clip_id"] if old else ""
+    # A completed take is immutable. Only the first promotion keeps its draft ID.
+    fork = bool(old and any(old["variants"].get("二采", {}).get(k) for k in ("has_latent", "has_video")))
+    target_id = ("clip_" + uuid4().hex) if fork else (old["clip_id"] if old else "")
     if target_id and (os.path.basename(target_id) != target_id or not target_id.startswith("clip_")):
         raise ValueError("不合法的片段 ID。")
     root = tempfile.mkdtemp(prefix=".h3-stage-", dir=project_dir)
@@ -334,19 +336,29 @@ def save_stage_asset(project_name, *, plan, context, workflow_mode, **kwargs):
         if isinstance(plan.get("gen_meta"), dict) and plan["gen_meta"]:
             card["gen_meta"] = dict(plan["gen_meta"])
         final = os.path.join(project_dir, meta.clip_id)
-        rerun = bool(old and old["variants"].get("二采", {}).get("has_latent"))
+        source = os.path.join(project_dir, old["clip_id"]) if old else None
+        if fork and os.path.exists(final):
+            raise FileExistsError(final)
         if old:
-            # The original first-pass files are immutable. Keep their bytes and card identity.
-            for entry in os.scandir(final):
+            # Share immutable first-pass files, keeping each archive independently removable.
+            for entry in os.scandir(source):
                 if not entry.is_file() or entry.name in ("meta.json", "preview.png") \
                         or entry.name.startswith(("latent_二采.", "first_frame_二采.", "tail_frame_二采.", "video_二采.")):
                     continue
                 dst = os.path.join(staging, entry.name)
+                if fork and not entry.name.startswith(("latent_一采.", "first_frame_一采.", "tail_frame_一采.", "video_一采.")):
+                    continue
                 try:
                     os.link(entry.path, dst)
                 except OSError:
                     shutil.copy2(entry.path, dst)
             card = {k: v for k, v in old.items() if k not in ("locked", "stage_revision")}
+            if fork:
+                if not os.path.isfile(os.path.join(staging, "latent_一采.safetensors")):
+                    raise ValueError("一采数据已失效，无法另存精修。")
+                card.update(clip_id=meta.clip_id, created_at=meta.created_at,
+                            refined_from=old["clip_id"], draft_origin=old.get("draft_origin") or old["clip_id"])
+                card.pop("director_prompts", None)
             card["stage_revision"] = uuid4().hex
             card["variants"] = {**card["variants"], "二采": asdict(meta.variants["二采"])}
             if plan.get("motion_passes"):
@@ -377,20 +389,20 @@ def save_stage_asset(project_name, *, plan, context, workflow_mode, **kwargs):
         record_stage_owner(card, plan)
         if stage == "second":
             card["stage_comparison"] = plan.get("comparison")
-        if stage in ("full", "second") and not rerun:
+        if stage in ("full", "second"):
             card["stage_completed_at"] = datetime.now().isoformat(sep=" ", timespec="microseconds")
         atomic_write_json(os.path.join(staging, "meta.json"), card)
-        if old:
+        if old and not fork:
             os.rename(final, backup)
         try:
             os.rename(staging, final)
             try:
-                upsert_clip_into_index(project_name, card, keep_position=rerun)
+                upsert_clip_into_index(project_name, card, keep_position=False)
             except Exception:
                 os.rename(final, staging)
                 raise
         except Exception:
-            if old:
+            if old and not fork:
                 keep_backup = True
                 os.rename(backup, final)
                 keep_backup = False

@@ -719,6 +719,17 @@ class Store:
                     return
             card = cards.setdefault(clip_id, {"shot": shot_id, "parent": (summary or {}).get("after"),
                 "seed": (summary or {}).get("seed"), "stage": None, "settings": {}, "created_at": time.time()})
+            if summary and summary.get("refined_from"):
+                source = cards.get(summary["refined_from"])
+                if not source or source["shot"] != shot_id or source is card:
+                    raise StoreError("来源草稿已变化，无法登记。")
+                card.update(parent=source.get("parent"), seed=source.get("seed"),
+                            draft_origin=source.get("draft_origin") or summary["refined_from"],
+                            refined_from=summary["refined_from"])
+                if "first" in source.get("settings", {}):
+                    card["settings"]["first"] = copy.deepcopy(source["settings"]["first"])
+                if source.get("draft_video_skipped"):
+                    card["draft_video_skipped"] = True
             if summary:
                 action = summary["action"]
                 if action == "refine" and card.get("took"):
@@ -748,7 +759,7 @@ class Store:
                     card["draft_video_skipped"] = True
             if job_id:
                 card.setdefault("registered_jobs", []).append(job_id)
-            # Refining an existing card updates it in place, even when it is no longer selected.
+            # Neither promoting a draft nor forking a completed version changes the selection.
             can_select = (summary or {}).get("action") != "refine"
             if shot and line_revision is not None and shot.get("line_revision", 0) != line_revision:
                 can_select = False

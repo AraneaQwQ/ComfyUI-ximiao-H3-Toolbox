@@ -333,6 +333,9 @@ def get_project_clips_api(project_name: str, variant_policy: str = "",
         if asset_kind.startswith("stage_"):
             enriched["clip_stage"] = stage_card_category(clip_dir, c)
             enriched["stage_ready"] = bool(c.get("stage_recipe") and c.get("stage_revision"))
+            enriched["can_refine_again"] = bool(enriched["stage_ready"] and not c.get("locked")
+                and enriched.get("clip_stage") == "dual"
+                and os.path.isfile(os.path.join(clip_dir, "latent_一采.safetensors")))
             variant = "二采" if enriched["clip_stage"] == "dual" else "一采"
             if c.get("variants"):
                 chosen = c["variants"].get(variant, {}).get("video_file", "")

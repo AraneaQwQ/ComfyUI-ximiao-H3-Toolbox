@@ -222,6 +222,10 @@ class Runner:
                 added[-1]["refine_take"] = refine_targets[sid]
                 draft = draft_clips.get(refine_targets[sid], {})
                 added[-1]["refine_revision"] = draft.get("stage_revision")
+                if draft.get("clip_stage") == "dual":
+                    if not draft.get("can_refine_again"):
+                        raise StoreError("来源草稿已锁定或一采数据不完整，无法再次精修。")
+                    added[-1]["refine_again"] = True
             if not replays and action != "refine" and shot.get("after"):
                 parent = find_shot(board, shot["after"])
                 prior = waiting.get(parent["id"])
@@ -295,7 +299,7 @@ class Runner:
 
     def refine_chain(self, board_id, shot_ids, clip_id=None, preview=False, revision=None,
                      expected=None, seed=None):
-        """Plan only existing drafts. Recompute the confirmed route under the scheduler lock."""
+        """Batch only drafts. An explicit completed take may fork from its first pass."""
         if isinstance(seed, str) and seed.isascii() and seed.isdigit() and len(seed) <= 20:
             seed = int(seed)
         if seed is not None and type(seed) is not int:
@@ -340,7 +344,10 @@ class Runner:
                                 and j.get("refine_revision") == meta.get("stage_revision")):
                             break
                         return [], "已在队列" if not path else "上游任务与所需精修版本不匹配"
-                    if meta.get("clip_stage") != "draft":
+                    reuse = bool(clip_id == cid and not path and meta.get("clip_stage") == "dual")
+                    if reuse and (not meta.get("can_refine_again") or card.get("imported")):
+                        return [], "来源草稿已锁定或一采数据不完整"
+                    if not reuse and meta.get("clip_stage") != "draft":
                         if path and meta.get("clip_stage") == "dual":
                             break
                         return [], "已有精修或单采" if not path else "上游缺少可用精修"
@@ -352,6 +359,8 @@ class Runner:
                         return [], "草稿与当前接续路线不一致"
                     path.append(dict(shot=sid, action="refine", clip=cid, source=source,
                                      revision=meta["stage_revision"], parent=parent))
+                    if reuse:
+                        path[-1]["refine_again"] = True
                     sid = parent
                 return path, None
 
@@ -373,6 +382,8 @@ class Runner:
                 for job, item in zip(jobs, plan):
                     if job.get("refine_revision") != item["revision"]:
                         raise StoreError("草稿已变化，请重新确认。")
+                    if bool(job.get("refine_again")) != bool(item.get("refine_again")):
+                        raise StoreError("来源版本已变化，请重新选择。")
                     job["refine_parent"] = item["source"]
                     job["refine_cover"] = shots[job["shot"]].get("take")
                     if seed is not None and job["shot"] == shot_ids[0]:
@@ -729,7 +740,9 @@ class Runner:
                 upstream = draft.get("parent_clip_id")
                 if "refine_parent" in job:
                     actual = find_shot(current, job["shot"])
-                    if (draft.get("clip_stage") != "draft" or upstream != job["refine_parent"]
+                    if (draft.get("clip_stage") != ("dual" if job.get("refine_again") else "draft")
+                            or (job.get("refine_again") and not draft.get("can_refine_again"))
+                            or upstream != job["refine_parent"]
                             or actual.get("after") != shot.get("after")
                             or actual.get("take") != job["refine_cover"]
                             or (upstream and (find_shot(current, shot["after"]).get("take") != upstream
@@ -836,7 +849,15 @@ class Runner:
             if summary and job.get("started_at") and not job.get("checking"):
                 summary["took"] = round(time.time() - job["started_at"], 1)
             try:
-                if job.get("refine_take") and job["refine_take"] != clip_id:
+                if job.get("refine_again"):
+                    result = self._clips(self.store.load_board(job["board"]), [clip_id]).get(clip_id, {})
+                    if (not summary or clip_id == job["refine_take"] or result.get("refined_from") != job["refine_take"]
+                            or result.get("clip_stage") != "dual" or not job.get("_receipt")
+                            or (result.get("director_prompts") or {}).get("second") !=
+                            {"prompt_id": job["prompt_id"], "receipt": job["_receipt"]}):
+                        raise StoreError("新精修与来源草稿或提交记录不一致，请核对。")
+                    summary["refined_from"] = job["refine_take"]
+                elif job.get("refine_take") and job["refine_take"] != clip_id:
                     raise StoreError("二采结果与原草稿不一致，请核对。")
                 self.store.add_take(job["board"], job["shot"], clip_id, summary or None,
                                     replace_take=job.get("replace_take"), job_id=job["id"],

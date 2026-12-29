@@ -602,6 +602,19 @@
     const s = S(), c = M.card(s, cid);
     if (!c) return;
     if (a === "look") return lookCard(g, c);
+    if (a === "draft-play" && c.draftVideo) {
+      return DT.player.quickLook({title:"来源草稿",sub:g.title,src:c.draftVideo,poster:DT.u.img(c),
+        context:{segTitle:g.title,stage:"draft"}});
+    }
+    if (a === "draft-refine" && c.canRefineAgain && !g.job) {
+      const ok=await DT.confirm({title:"用这张草稿再精修？",
+        body:"沿用来源草稿的一采数据，按当前二采设置生成新版本。原精修和正片选择都会保留。",ok:"精修为新版"});
+      if(!ok)return;
+      const current=M.card(s,cid);
+      if(S()!==s || g.job || !current?.canRefineAgain || current.revision!==c.revision)
+        return DT.toast("来源草稿已变化，请重新选择");
+      return DT.editor.generate("refine",g.id,cid);
+    }
     if (a === "refine" && !M.stack(s,g).includes(c)) return DT.toast("请先采纳历史版本再精修");
     if (a === "refine" && c.imported) return DT.toast("导入草稿受保护，请另出新版本");
     if (a === "refine") { DT.pop.close(); return DT.editor.generate("refine", g.id, cid); }
@@ -1281,11 +1294,15 @@
     const recOpen = !!ui.recOpen;
     const markup = `${head}<div class="insp-body" id="inspBody">
       ${versionStrip(s,g,c)}
-
+      ${c.canRefineAgain && c.stage==="final" && !c.missing ? `<div class="clip-actions source-draft">
+        <strong>来源草稿${M.card(s,c.draftOrigin)?" · V"+M.takeNo(s,M.card(s,c.draftOrigin)):""}</strong>
+        ${c.draftVideo?'<button class="btn sm" data-cact="draft-play"><i class="pi pi-play"></i>播放草稿</button>':'<span class="t3">'+(c.draftSkipped?'未解码':'无预览视频')+'</span>'}
+        <button class="btn sm" data-cact="draft-refine" ${g.job||!M.stack(s,g).includes(c)?"disabled":""} data-tip="复用一采，另存精修版本"><i class="pi pi-sparkles"></i>精修为新版</button>
+      </div>`:""}
       <div class="clip-actions">${c.video ? `<div class="seg insp-mode" role="group" aria-label="预览方式"><button data-pmode="play" aria-pressed="${ui.pmode !== "compare" && !ab}"><i class="pi pi-play"></i>播放</button><button data-pmode="ab" aria-pressed="${ab}" ${readyAB?"":'disabled title="本段需要两个可播放版本"'}>快捷 A/B</button><button data-pmode="compare" aria-pressed="${ui.pmode === "compare"}"><i class="pi pi-arrows-h"></i>多来源</button></div>` : ""}
       <button class="btn sm" data-act="clip-download" ${clipFile(s,g,c).url?"":'disabled title="当前版本没有可下载视频"'}><i class="pi pi-download"></i> 下载${ab?" V"+(idx+1):"当前版本"}</button></div>
       <div class="insp-player" id="inspPlayer"></div>
-      ${c.draftSkipped ? `<div class="notice"><i class="pi pi-info-circle"></i><div><b>本次跳过了草稿解码</b><p>这张精修卡没有一采草稿视频；对比时只能选择其他版本或参考视频。</p></div></div>` : ""}
+      ${c.draftSkipped && !c.canRefineAgain ? `<div class="notice"><i class="pi pi-info-circle"></i><div><b>本次跳过了草稿解码</b><p>这张精修卡没有一采草稿视频；对比时只能选择其他版本或参考视频。</p></div></div>` : ""}
       ${c.missing ? `<div class="notice is-warn"><i class="pi pi-exclamation-triangle"></i><div><b>Clip Bin 里找不到这张卡</b><p>文件可能在 ComfyUI 里被删除了，导演台只保留了它的记录。</p></div></div>` : ""}
       ${c._recError ? `<div class="notice"><i class="pi pi-info-circle"></i><div><b>没读到这张卡的生成记录</b><p>${esc(c._recError)}</p><button class="btn sm" data-act="retry-record"><i class="pi pi-refresh"></i>重试</button></div></div>` : ""}
       <div class="insp-id"><h3>${idx >= 0 ? `版本 ${idx + 1}` : "旧分支"}</h3>

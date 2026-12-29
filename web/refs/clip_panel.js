@@ -1284,9 +1284,9 @@ export class ClipPickerPanel {
                 if (!confirm.hidden) confirm.querySelector("button")?.focus();
             });
             confirm.append(
-                el("p", "", "二采成功后将替换当前二采结果，一采不变。"),
+                el("p", "", "复用原一采，精修结果另存为新片段。原片段保留。"),
                 textButton("取消", "", cancel),
-                textButton("确认重跑", "check", () => this.chooseRefine(clip), "is-danger-solid")
+                textButton("另存精修", "check", () => this.chooseRefine(clip), "is-solid")
             );
             confirm.addEventListener("click", e => e.stopPropagation());
             card.addEventListener("keydown", event => {

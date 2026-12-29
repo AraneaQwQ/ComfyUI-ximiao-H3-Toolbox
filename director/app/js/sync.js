@@ -405,6 +405,8 @@ window.DT = window.DT || {};
       img: api.route(clip?.thumbnail_url) || null, video: api.route(clip?.video_url) || null, draftVideo: stage === "final" ? variantUrl("一采") : null,
       filmSeconds: Number(v[stage==="final" && clip?.clip_stage!=="single" ? "二采" : "一采"]?.duration_seconds) || null,
       draftSkipped: card.draft_video_skipped === true,
+      draftOrigin: card.draft_origin || clip?.draft_origin || cid,
+      canRefineAgain: !!clip?.can_refine_again && !card.imported,
       times: card.took || {}, submitted: card.submitted_seeds || {},
       requested: card.submitted_settings || {},
       revision: JSON.stringify([clip?.stage_revision, card.registered_jobs, card.took]),
@@ -714,7 +716,7 @@ window.DT = window.DT || {};
       if (!g || !PENDING.includes(raw.state)) continue;
       g.job = raw.state === "running" || g.job === "running" ? "running" : "queued";
       const needsReview = raw.state === "unconfirmed" || (raw.state === "queued" && raw.checking);
-      if (raw.action === "refine") {
+      if (raw.action === "refine" && !raw.refine_again) {
         const c = DT.model.card(s, raw.refine_take || g.cover);
         if (c) {
           c.pending = true;

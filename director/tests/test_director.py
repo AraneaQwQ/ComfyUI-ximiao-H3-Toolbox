@@ -627,6 +627,31 @@ class RunnerTests(unittest.TestCase):
         with self.assertRaisesRegex(store_mod.StoreError, "旧任务"):
             restarted.retry(job["id"])
 
+    def test_second_pass_fork(self):
+        bid = self.board["id"]
+        self.store.add_take(bid, "s1", "clip_old", {"action":"full","passes":"双采","seed":7,
+                                                  "skip_draft_decode":True})
+        self.clips["clip_old"] = dict(clip_stage="dual",stage_revision="a",can_refine_again=True)
+        before = self.store.load_board(bid)
+        self.assertFalse(self.runner.refine_chain(bid, ["s1"], preview=True)["plan"])
+        args = (bid, ["s1"], "clip_old")
+        plan = self.runner.refine_chain(*args, preview=True)["plan"]
+        self.assertTrue(plan[0]["refine_again"])
+        job, = self.runner.refine_chain(*args, expected=plan)["jobs"]
+        self.runner.step()
+        self.assertTrue(self.client.submitted, job.get("error"))
+        self.assertEqual(self.client.submitted[0]["6108"]["inputs"]["refine_clip"], "clip_old")
+        self.clips["clip_new"] = dict(clip_stage="dual", refined_from="clip_old", director_prompts={
+            "second":{"prompt_id":job["prompt_id"],"receipt":job["_receipt"]}})
+        self.client.finish(job["prompt_id"], "clip_new")
+        self.runner.step()
+        self.assertEqual(job["state"],"done",job.get("error"))
+        after = self.store.load_board(bid)
+        self.assertEqual(after["shots"][0]["take"], "clip_old")
+        self.assertEqual(after["cards"]["clip_old"],before["cards"]["clip_old"])
+        self.assertEqual(after["cards"]["clip_new"]["draft_origin"],"clip_old")
+        self.assertEqual(after["cards"]["clip_new"]["settings"]["first"],before["cards"]["clip_old"]["settings"]["first"])
+
     def test_refine_global_scale_and_original_parent(self):
         bid = self.board["id"]
         self.store.add_take(bid, "s1", "draft1")
