@@ -377,6 +377,23 @@ def register_director_routes():
         server.send_sync("amiaomiao_h3/clip_bin/changed", {"project": board["project"], "deleted_id": cid})
         return ok({"board": board})
 
+    @routes.post(base + "/boards/{board_id}/cards/{clip_id}/tiny-preview")
+    @guarded
+    async def tiny_preview(request):
+        await body(request)
+        from . import tiny_preview as tiny
+        def run():
+            board = store.load_board(request.match_info["board_id"])
+            return tiny.render(tiny.source(board, request.match_info["clip_id"]), server.prompt_queue)
+        try:
+            video = await asyncio.to_thread(run)
+        except (StoreError, ValueError, OSError):
+            raise
+        except Exception:
+            LOGGER.exception("[Director] tiny preview failed")
+            return fail("轻量解码失败，请检查模型、显存和 FFmpeg。", 500)
+        return web.Response(body=video, content_type="video/mp4", headers={"Cache-Control": "no-store"})
+
     @routes.get(base + "/boards/{board_id}/cards/{clip_id}")
     @guarded
     async def record(request):

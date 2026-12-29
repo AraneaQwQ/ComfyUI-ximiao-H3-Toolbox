@@ -1,0 +1,36 @@
+.clue51,.clue51 dialog{margin:auto;background:var(--side);color:var(--text);border:1px solid var(--line-strong);border-radius:14px;padding:0}
+.clue51[open]{width:96vw;height:94dvh;max-width:none;display:flex;flex-direction:column;overflow:hidden}
+.clue51::backdrop,.clue51 dialog::backdrop{background:#0009}
+.clue51 header,.clue51 footer{display:flex;align-items:center;gap:9px;padding:10px 16px;flex-wrap:wrap;color:var(--text-2)}
+.clue51 header strong,.clue51 aside strong{font-size:17px;color:var(--text)}
+.clue51 header output{width:46px}
+.clue51 header [data-film],.clue51 header [data-back],.clue51 [data-issues]{margin-left:auto}
+.clue51 button:not(.btn){background:var(--raised);color:var(--text);border-radius:7px;padding:6px 10px;border:1px solid var(--line);cursor:pointer}
+.clue51 button:disabled{opacity:.64;cursor:default}
+.clue51 button:enabled:hover{background:var(--raised-2)}
+.clue51 .cl-main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) clamp(290px,26vw,410px)}
+.clue51 .cl-view{overflow:auto;cursor:grab;touch-action:none;user-select:none;background:radial-gradient(var(--line) 1px,transparent 1px) 0 0/20px 20px var(--bg)}
+.clue51 .cl-map{position:relative;margin:auto}
+.clue51 .cl-map svg{position:absolute;inset:0;pointer-events:none}
+.clue51 path{fill:none;stroke:var(--text-2);stroke-width:2;opacity:.55;transition:stroke .16s,opacity .16s}
+.clue51 path.lit{stroke:var(--text);opacity:1;stroke-width:3}
+.clue51 path.used{stroke:var(--accent);opacity:1;stroke-width:4}
+.clue51 path.gap{stroke:var(--draft);stroke-dasharray:6 4;opacity:1;stroke-width:3}
+.clue51 .cl-row{position:absolute;left:16px;width:112px;color:var(--text-2);line-height:1.6}
+.clue51 .cl-row b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text)}
+.clue51 .cl-tile{position:absolute;width:110px;height:90px}
+.clue51 button.cl-card{display:block;padding:4px;width:100%;height:100%;border:2px solid var(--line-strong);background:var(--group);text-align:left;font-size:13px;line-height:22px}
+.clue51 .chosen .cl-card{border-color:var(--accent);background:var(--accent-soft)}
+.clue51 .active .cl-card{outline:2px solid var(--text);outline-offset:3px}
+.clue51 .cl-card span{display:block;position:relative;width:98px;height:56px;background:#111;border-radius:4px;overflow:hidden}
+.clue51 .cl-card :is(img,video){position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none}
+.clue51 button.cl-pick{position:absolute;right:4px;bottom:4px;min-height:0;height:22px;padding:1px 4px;font-size:12px;line-height:19px;color:var(--accent);opacity:1}
+@media(hover:hover){.clue51 .cl-tile:not(:hover,:focus-within,.active,.chosen) .cl-pick:enabled{visibility:hidden}}
+.clue51 aside{padding:16px;overflow:auto;line-height:1.6;overflow-wrap:anywhere}
+.clue51 aside :is(video,img){width:100%;max-height:36vh;object-fit:contain;display:block;margin:12px 0;background:#111;border-radius:8px}
+.clue51 aside :is(p,h3){margin:14px 0}
+.clue51 aside small{display:block;color:var(--text-2)}
+.clue51 [data-use]{margin-top:16px;width:100%}
+.clue51 .cl-warning,.clue51 [data-issues]:enabled{color:var(--draft)}
+.clue51 dialog video{width:min(90vw,1080px);max-height:80vh;display:block}
+@media(max-width:760px){.clue51 .cl-main{grid-template-columns:1fr;grid-template-rows:60% 40%}.clue51 header,.clue51 footer{gap:4px;padding:6px;font-size:12px}.clue51 header input{width:90px}.clue51 header span{display:none}}

@@ -145,7 +145,7 @@
         <span class="sep"></span><button class="btn sm" data-board-results>生成结果</button><button class="btn sm" data-export-routes><i class="pi pi-download"></i> 导出分支</button><button class="btn sm" data-ov-preview ${items.length===gaps.length?"disabled":""}>预览成片</button></div>
       <div class="route-main"><div class="route-panel">
         <div class="route-head"><strong>段落顺序</strong><span class="t2">同组依次接续</span><span class="sep"></span>
-        <button class="btn sm" data-paths aria-expanded="false">历史路线 <span></span> <i class="pi pi-chevron-down"></i></button><button class="btn sm" data-current>定位编排段</button>
+        <button class="btn sm" data-clues><i class="pi pi-sitemap"></i>线索板</button><button class="btn sm" data-paths aria-expanded="false">历史路线 <span></span> <i class="pi pi-chevron-down"></i></button><button class="btn sm" data-current>定位编排段</button>
         <button class="icon-btn" data-step="-1" aria-label="上一段"><i class="pi pi-chevron-left"></i></button>
         <button class="icon-btn" data-step="1" aria-label="下一段"><i class="pi pi-chevron-right"></i></button></div>
         <div class="ov-scroll"><div class="route-track">${cols||"还没有段落"}</div><div class="route-history path-drawer" inert><div></div></div></div><input type="range" min="0" step="1" class="route-pan" aria-label="横向浏览段落" hidden><div class="path-actions" hidden></div></div>
@@ -228,6 +228,7 @@
         panel.inert=!open;b.setAttribute("aria-expanded",String(open));
       }
     });
+    root.querySelector("[data-clues]").onclick=()=>DT.clues.open(s,preview);
     const toggle=root.querySelector("[data-paths]"),drawer=root.querySelector(".path-drawer"),bar=root.querySelector(".path-actions");
     const paths=routePaths(s,shots);
     function exportRoutes(selected){
@@ -531,7 +532,7 @@
 
   // ---------- preview: the screening room (§5.15) ----------
   // Hold the outgoing frame until the standby video has decoded the requested frame.
-  function preview() {
+  function preview(initial) {
     const s = S();
     const bySegment = new Map();
     for (const c of s.cards) {
@@ -543,7 +544,8 @@
       const original = M.cover(s,g);
       const choices = bySegment.get(g.id) || [];
       if (original && !choices.includes(original)) choices.unshift(original);
-      return {g, original, c:original, choices};
+      const pick = initial instanceof Map && choices.find(x=>x.id===initial.get(g.id));
+      return {g, original, c:pick || original, choices};
     });
     if (!line.some(x=>x.c?.video || x.choices.length)) return DT.toast("还没有可播放的版本");
     const clips = [];

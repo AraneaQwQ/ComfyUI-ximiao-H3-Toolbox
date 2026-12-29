@@ -602,6 +602,7 @@
     const s = S(), c = M.card(s, cid);
     if (!c) return;
     if (a === "look") return lookCard(g, c);
+    if (a === "draft-tiny") return DT.clues.quick(s,c);
     if (a === "draft-play" && c.stage === "draft") return lookCard(g,c);
     if (a === "draft-play" && c.draftVideo) {
       return DT.player.quickLook({title:"来源草稿",sub:g.title,src:c.draftVideo,poster:DT.u.img(c),
@@ -1077,7 +1078,7 @@
     return (firstDraft || (c.canRefineAgain && c.stage==="final")) && !c.missing ? `<div class="source-draft" data-source-id="${esc(c.id)}">
         <strong>${firstDraft?"当前草稿":"来源草稿"}${draftOwner?" · V"+M.takeNo(s,draftOwner):""}</strong>
         <div class="draft-preview-group">
-          <button class="btn sm" data-cact="draft-play" ${draftPlayable?"":`disabled title="${c.draftSkipped?"草稿未解码，仍可精修为新版":"暂无草稿视频"}" aria-label="预览草稿，${c.draftSkipped?"未解码":"暂无视频"}"`}><i class="pi pi-play"></i>预览草稿</button>
+          ${!draftPlayable && c.draftSkipped && c.canRefineAgain ? '<button class="btn sm" data-cact="draft-tiny">快速预览</button>' : `<button class="btn sm" data-cact="draft-play" ${draftPlayable?"":`disabled title="${c.draftSkipped?"草稿未解码，仍可精修为新版":"暂无草稿视频"}" aria-label="预览草稿，${c.draftSkipped?"未解码":"暂无视频"}"`}><i class="pi pi-play"></i>预览草稿</button>`}
           <span class="t3">${draftPlayable?"可播放":c.draftSkipped?"未解码":"无视频"}</span>
         </div>
         <button class="btn sm draft-submit ${firstDraft?"is-primary":""}" data-cact="${firstDraft?"refine":"draft-refine"}" ${g.job||c.pending||c.imported||!M.stack(s,g).includes(c)?"disabled":""} data-tip="${firstDraft?"精修当前草稿":"复用一采，另存精修版本"}"><i class="pi pi-sparkles"></i>${draftAction}</button>

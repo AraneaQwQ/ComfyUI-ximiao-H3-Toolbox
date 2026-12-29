@@ -41,6 +41,13 @@ window.DT = window.DT || {};
 
   DT.api = {
     ApiError,
+    async tinyPreview(id,cid) {
+      const path = BASE+"/boards/"+encodeURIComponent(id)+"/cards/"+encodeURIComponent(cid)+"/tiny-preview";
+      const r = await request("POST",path,{}, {raw:true});
+      if (!r.ok || !r.headers.get("content-type")?.startsWith("video/mp4"))
+        throw new ApiError((await r.json().catch(()=>null))?.error || "轻量预览不可用，请检查插件版本",r.status);
+      return r.blob();
+    },
     route, view: e => route(view(e)), thumb: e => route(thumb(e)),
     referenceChange: data => post(BASE + "/reference-change", data),
     duplicates: (project,kind) => post(BASE + "/reference-duplicates",{project,kind}),
