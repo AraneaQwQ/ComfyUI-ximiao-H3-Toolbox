@@ -2829,3 +2829,8 @@ kbd.key { display: inline-grid; place-items: center; min-width: 22px; height: 22
 }
 
 .pv-work .pv-tabs button{border:0;background:transparent;cursor:pointer}.pv-work .pv-tabs button:is(:hover,[aria-pressed=true]){background:color-mix(in srgb,var(--accent) 15%,transparent);color:var(--accent)}
+
+.source-draft{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px 10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--raised)}
+.source-draft strong{font-size:var(--f13);overflow-wrap:anywhere}
+.source-draft [data-cact="draft-refine"]{grid-row:1/3;grid-column:2}
+.source-draft [data-cact="draft-play"]{justify-self:start}

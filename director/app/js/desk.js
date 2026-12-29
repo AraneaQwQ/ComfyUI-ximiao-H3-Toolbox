@@ -1294,7 +1294,7 @@
     const recOpen = !!ui.recOpen;
     const markup = `${head}<div class="insp-body" id="inspBody">
       ${versionStrip(s,g,c)}
-      ${c.canRefineAgain && c.stage==="final" && !c.missing ? `<div class="clip-actions source-draft">
+      ${c.canRefineAgain && c.stage==="final" && !c.missing ? `<div class="source-draft">
         <strong>来源草稿${M.card(s,c.draftOrigin)?" · V"+M.takeNo(s,M.card(s,c.draftOrigin)):""}</strong>
         ${c.draftVideo?'<button class="btn sm" data-cact="draft-play"><i class="pi pi-play"></i>播放草稿</button>':'<span class="t3">'+(c.draftSkipped?'未解码':'无预览视频')+'</span>'}
         <button class="btn sm" data-cact="draft-refine" ${g.job||!M.stack(s,g).includes(c)?"disabled":""} data-tip="复用一采，另存精修版本"><i class="pi pi-sparkles"></i>精修为新版</button>
