@@ -76,6 +76,12 @@ python -m pip install -r ComfyUI-ximiao-H3-Toolbox/requirements.txt
 
 示例工作流见 [`workflows/`](workflows/)。
 
+**[下载 v1.6 双采接续工作流（动作迁移优化） / Download dual-pass v1.6 JSON](https://raw.githubusercontent.com/AraneaQwQ/ComfyUI-ximiao-H3-Toolbox/main/workflows/Amiaomiao-H3-Dual-Pass-v1.6-Motion-Transfer.json)** · 阿喵喵Az & 熙云君
+
+将 JSON 拖入普通 ComfyUI 画布即可加载。导演台如需 API 格式，请从画布另行导出。配套提示词工具见 [阿喵喵的 H3 Skill 集合](https://github.com/AraneaQwQ/Amiaomiao-H3-Skills)。
+
+This dual-pass continuation workflow is optimized for motion transfer. Drop the JSON onto a standard ComfyUI canvas. If the Director needs API format, export a separate API JSON from the canvas. See [Amiaomiao H3 Skills](https://github.com/AraneaQwQ/Amiaomiao-H3-Skills) for prompt writing.
+
 [H3 单采接续工作流（Toolbox 范例）](workflows/H3单采接续工作流（Toolbox范例）.json) 使用「H3 生成设置（单采）」和 Motion Context V2，默认采用 Masked Hold。导入后选择本机模型、填写提示词；第一段用「全新段落」，后续切到「接续前段」。依赖和端口说明见 [单采生成设置](docs/single-generation-settings.md)。
 
 「h3 视频自动处理裁切+合并 v2」演示视频均分、按场景切分和从 Clip Bin 项目合并片段。需要 VideoHelperSuite 和 Depth Anything V2 节点包。导入后请在 `VHS_LoadVideo` 选择自己的视频；合并节点独立读取已有 Clip Bin 项目，请选择已归档片段的项目。
