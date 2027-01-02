@@ -385,6 +385,324 @@ function upstreamHub(node, inputName = "refs", seen = new Set()) {
     return null;
 }
 
+const LLM_WIDGET_META = [
+    ["llm_model", "LLM 模型", "combo"],
+    ["llm_mmproj", "视觉投影 (mmproj)", "combo"],
+    ["llm_system_prompt", "系统提示词预设", "combo"],
+    ["llm_custom_sys_mode", "自定义预设模式", "combo"],
+    ["llm_custom_system_prompt", "自定义 AI 预设提示词", "textarea"],
+    ["llm_cache_enabled", "缓存相同输入结果", "bool"],
+    ["llm_lock_last", "锁定上次推理结果", "bool"],
+    ["llm_language", "镜头语言 (language)", "combo"],
+    ["llm_shot_type", "景别 (shot_type)", "combo"],
+    ["llm_perspective", "视角 (perspective)", "combo"],
+    ["llm_lens_optics", "镜头光学 (lens_optics)", "combo"],
+    ["llm_camera_movement", "运镜 (camera_movement)", "combo"],
+    ["llm_max_tokens", "最大 Tokens", "number"],
+    ["llm_temperature", "温度 (temp)", "number"],
+    ["llm_top_p", "Top-P", "number"],
+    ["llm_top_k", "Top-K", "number"],
+    ["llm_repeat_penalty", "重复惩罚", "number"],
+    ["llm_ctx_size", "上下文 (ctx)", "number"],
+    ["llm_memory_mode", "显存模式", "combo"],
+    ["llm_n_gpu_layers", "GPU 层数", "number"],
+    ["llm_n_cpu_moe_layers", "CPU MoE 层数", "number"],
+    ["llm_seed", "种子 (-1随机)", "number"],
+    ["llm_timeout_seconds", "超时 (秒)", "number"],
+    ["llm_reasoning", "思考模式", "combo"],
+    ["llm_ref_max_height", "拼图高度 (0=原图)", "number"],
+    ["llm_draw_ref_labels", "拼图标注编号", "bool"],
+    ["llm_clean_gpu_after", "推理后清理显存", "bool"],
+    ["llm_extra_args", "额外参数", "text"],
+];
+
+function buildLlmControlPanel(node, promptPanel) {
+    const widgetMap = new Map();
+    const allNames = ["use_local_llm", ...LLM_WIDGET_META.map(m => m[0])];
+    for (const name of allNames) {
+        const w = node.widgets?.find(item => item.name === name);
+        if (!w) continue;
+        widgetMap.set(name, w);
+        w.options = { ...w.options, hidden: true };
+        w.computeSize = () => [0, -4];
+        if (w.element) w.element.style.display = "none";
+    }
+
+    const root = document.createElement("div");
+    root.style.cssText = "position:relative;flex:none;height:44px;min-height:44px;max-height:44px;box-sizing:border-box;display:flex;align-items:center;padding:0 12px;border-top:1px solid var(--ahr-line, rgba(255,255,255,0.08));background:var(--ahr-panel, rgba(16,21,32,0.92));";
+
+    const bar = document.createElement("div");
+    bar.style.cssText = "width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;";
+
+    const enableWidget = widgetMap.get("use_local_llm");
+    const toggleGroup = document.createElement("div");
+    toggleGroup.className = "ahp-templates";
+    toggleGroup.style.cssText = "height:28px;";
+    const toggleBtn = document.createElement("button");
+    toggleBtn.type = "button";
+    toggleBtn.className = "ahp-tool";
+    toggleBtn.style.cssText = "padding:0 12px;gap:7px;cursor:pointer;font-weight:700;";
+    const dot = document.createElement("span");
+    dot.className = "ahp-conn-dot";
+    const toggleLabel = document.createElement("span");
+    toggleBtn.append(dot, toggleLabel);
+
+    const helpBtn = document.createElement("button");
+    helpBtn.type = "button";
+    helpBtn.className = "ahp-tool";
+    helpBtn.style.cssText = "width:28px;padding:0;cursor:pointer;font-weight:800;";
+    helpBtn.textContent = "?";
+    helpBtn.title = "查看本地推理流程说明";
+
+    toggleGroup.append(toggleBtn, helpBtn);
+
+    const renderToggle = () => {
+        const on = Boolean(enableWidget?.value);
+        toggleBtn.classList.toggle("is-on", on);
+        toggleLabel.textContent = on ? "本地推理：已开启" : "本地推理：已关闭";
+        dot.style.background = on ? "var(--ahr-accent, #7c9cff)" : "var(--ahr-faint, #64748b)";
+    };
+    renderToggle();
+    toggleBtn.addEventListener("click", () => {
+        if (enableWidget) enableWidget.value = !enableWidget.value;
+        renderToggle();
+        app.graph?.setDirtyCanvas(true, false);
+    });
+
+    const rightGroup = document.createElement("div");
+    rightGroup.className = "ahp-templates";
+    rightGroup.style.cssText = "height:28px;";
+
+    const resultBtn = document.createElement("button");
+    resultBtn.type = "button";
+    resultBtn.className = "ahp-tool";
+    resultBtn.style.cssText = "padding:0 10px;cursor:pointer;font-weight:600;";
+    resultBtn.textContent = "上次结果";
+    resultBtn.title = "查看上次本地 LLM 推理结果，并可复制或回填到输入框";
+
+    const advBtn = document.createElement("button");
+    advBtn.type = "button";
+    advBtn.className = "ahp-tool";
+    advBtn.style.cssText = "padding:0 12px;cursor:pointer;font-weight:600;gap:5px;";
+    advBtn.textContent = "高级选项 ▾";
+    rightGroup.append(resultBtn, advBtn);
+
+    bar.append(toggleGroup, rightGroup);
+    root.append(bar);
+
+    const popoverStyle = "display:none;position:absolute;left:12px;right:12px;bottom:calc(100% + 6px);z-index:45;padding:12px 14px;border-radius:10px;border:1px solid var(--ahr-line-strong, rgba(255,255,255,0.14));background:var(--ahr-panel, #141925);color:var(--ahr-text, #eef2f8);box-shadow:0 14px 36px rgba(0,0,0,0.52);";
+
+    // Help popover
+    const helpPop = document.createElement("div");
+    helpPop.style.cssText = popoverStyle + "width:min(460px, calc(100% - 24px));right:auto;font-size:12px;line-height:1.6;";
+    helpPop.innerHTML =
+        "<div style='font-weight:800;margin-bottom:6px;color:var(--ahr-accent, #7c9cff);'>本地推理（LLM）是如何工作的？</div>" +
+        "<ol style='margin:0;padding-left:18px;display:flex;flex-direction:column;gap:4px;'>" +
+        "<li><b>读取文字指令</b>：使用上方「提示词」输入框里的文字；若留空则自动用 <code>Describe this image in detail.</code>。</li>" +
+        "<li><b>附加镜头语言</b>：把「高级选项」中选中的景别 / 视角 / 镜头光学 / 运镜（非 none）按 EN/CN 追加到指令末尾。</li>" +
+        "<li><b>自动拼接参考图</b>：若连接了「H3 参考素材」且有启用图片，会自动拼成带 <code>&lt;Picture N&gt;</code> 标注的图送入视觉投影 (mmproj)；无图时自动走纯文本推理。</li>" +
+        "<li><b>系统提示词</b>：支持 <b>追加 / 覆盖</b> 模式，可保留基础预设文件并在末尾追加自定义要求。</li>" +
+        "<li><b>缓存与锁定</b>：支持按输入缓存结果，或开启「锁定上次推理结果」抽卡时直接跳过重复推理。</li>" +
+        "</ol>";
+
+    // Last inference result popover (#1)
+    let lastResultText = node.properties?.h3_llm_last_result || "";
+    const resultPop = document.createElement("div");
+    resultPop.style.cssText = popoverStyle + "flex-direction:column;gap:8px;max-height:360px;";
+    const resultHead = document.createElement("div");
+    resultHead.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;";
+    const resultTitle = document.createElement("span");
+    resultTitle.textContent = "上次推理结果";
+    resultTitle.style.cssText = "font-weight:800;font-size:12px;color:var(--ahr-accent, #7c9cff);";
+    const resultActs = document.createElement("div");
+    resultActs.className = "ahp-templates";
+    resultActs.style.cssText = "height:26px;";
+    const copyResBtn = document.createElement("button");
+    copyResBtn.type = "button"; copyResBtn.className = "ahp-tool"; copyResBtn.style.cssText = "padding:0 10px;cursor:pointer;"; copyResBtn.textContent = "复制";
+    const fillResBtn = document.createElement("button");
+    fillResBtn.type = "button"; fillResBtn.className = "ahp-tool"; fillResBtn.style.cssText = "padding:0 10px;cursor:pointer;"; fillResBtn.textContent = "填入输入框";
+    resultActs.append(copyResBtn, fillResBtn);
+    resultHead.append(resultTitle, resultActs);
+    const resultArea = document.createElement("textarea");
+    resultArea.readOnly = true;
+    resultArea.placeholder = "还没有推理结果。开启本地推理并运行一次后，这里会显示 AI 实际生成的提示词。";
+    resultArea.value = lastResultText;
+    resultArea.style.cssText = "width:100%;box-sizing:border-box;min-height:140px;max-height:260px;resize:vertical;padding:8px;border-radius:6px;border:1px solid var(--ahr-line, rgba(255,255,255,0.1));background:var(--ahr-bg, #0e121b);color:var(--ahr-text, #eef2f8);font-size:12px;line-height:1.5;";
+    copyResBtn.addEventListener("click", async () => {
+        if (!resultArea.value) return;
+        try { await navigator.clipboard.writeText(resultArea.value); copyResBtn.textContent = "已复制"; setTimeout(() => { copyResBtn.textContent = "复制"; }, 1200); } catch {}
+    });
+    fillResBtn.addEventListener("click", () => {
+        if (!resultArea.value) return;
+        const field = node.widgets?.find(w => w.name === "text");
+        if (field) field.value = resultArea.value;
+        promptPanel?.setValue?.(resultArea.value);
+        app.graph?.setDirtyCanvas(true, false);
+    });
+    resultPop.append(resultHead, resultArea);
+
+    // Floating overlay drawer anchored above the fixed 44px footer -> NEVER changes node or bar size!
+    const drawer = document.createElement("div");
+    drawer.style.cssText = popoverStyle + "max-height:400px;overflow-y:auto;grid-template-columns:1fr 1fr;gap:8px 10px;";
+
+    const syncers = [renderToggle];
+    const selectEls = new Map();
+    const ctrlStyle = "width:100%;box-sizing:border-box;height:28px;padding:0 8px;border-radius:6px;border:1px solid var(--ahr-line, rgba(255,255,255,0.1));background:var(--ahr-bg, #0e121b);color:var(--ahr-text, #eef2f8);font-size:calc(11.5px * var(--h3-font-scale, 1));";
+
+    const refillSelect = (sel, opts, current) => {
+        sel.replaceChildren();
+        for (const val of opts) {
+            const opt = document.createElement("option");
+            opt.value = val; opt.textContent = val;
+            sel.append(opt);
+        }
+        sel.value = opts.includes(current) ? current : (opts[0] ?? "");
+    };
+
+    for (const [name, labelText, kind] of LLM_WIDGET_META) {
+        const w = widgetMap.get(name);
+        if (!w) continue;
+        const cell = document.createElement("div");
+        const isFull = [
+            "llm_model", "llm_mmproj", "llm_system_prompt", "llm_custom_system_prompt",
+            "llm_lens_optics", "llm_camera_movement", "llm_extra_args",
+        ].includes(name);
+        cell.style.cssText = isFull
+            ? "grid-column:1 / -1;display:flex;flex-direction:column;gap:3px;"
+            : "display:flex;flex-direction:column;gap:3px;";
+        const lbl = document.createElement("span");
+        lbl.textContent = labelText;
+        lbl.style.cssText = "font-size:calc(11px * var(--h3-font-scale, 1));color:var(--ahr-muted, #94a3b8);font-weight:600;";
+
+        if (kind === "combo") {
+            const sel = document.createElement("select");
+            sel.className = "ahp-lang";
+            sel.style.cssText = ctrlStyle;
+            const opts = Array.isArray(w.options?.values) ? w.options.values : [];
+            refillSelect(sel, opts, w.value ?? "");
+            sel.addEventListener("change", () => { w.value = sel.value; app.graph?.setDirtyCanvas(true, false); });
+            syncers.push(() => { sel.value = w.value ?? ""; });
+            selectEls.set(name, { sel, w });
+            if (name === "llm_model") {
+                // Feature #4: Hot-refresh models/mmproj/system_prompts without restarting ComfyUI
+                const rowWrap = document.createElement("div");
+                rowWrap.style.cssText = "display:flex;gap:6px;align-items:center;";
+                const refreshBtn = document.createElement("button");
+                refreshBtn.type = "button";
+                refreshBtn.className = "ahp-tool";
+                refreshBtn.style.cssText = "flex:none;width:28px;height:28px;padding:0;border-radius:6px;border:1px solid var(--ahr-line, rgba(255,255,255,0.1));cursor:pointer;";
+                refreshBtn.textContent = "↻";
+                refreshBtn.title = "免重启刷新 LLM 模型、mmproj 和系统提示词列表";
+                refreshBtn.addEventListener("click", async () => {
+                    refreshBtn.disabled = true;
+                    try {
+                        const data = await fetchJson("/amiaomiao_h3/llm_options");
+                        for (const [k, listKey] of [["llm_model", "models"], ["llm_mmproj", "mmprojs"], ["llm_system_prompt", "system_prompts"]]) {
+                            const entry = selectEls.get(k);
+                            const vals = data?.[listKey];
+                            if (entry && Array.isArray(vals) && vals.length) {
+                                entry.w.options = { ...entry.w.options, values: vals };
+                                refillSelect(entry.sel, vals, entry.w.value);
+                                entry.w.value = entry.sel.value;
+                            }
+                        }
+                    } catch (err) {
+                        console.warn("[H3 Prompt] 刷新模型列表失败:", err);
+                    } finally {
+                        refreshBtn.disabled = false;
+                    }
+                });
+                rowWrap.append(sel, refreshBtn);
+                cell.append(lbl, rowWrap);
+            } else {
+                cell.append(lbl, sel);
+            }
+        } else if (kind === "textarea") {
+            const ta = document.createElement("textarea");
+            ta.rows = 4;
+            ta.placeholder = "例如：请结合参考图自由发挥，输出一段电影级视频提示词，包含主体动作、运镜、光影和环境音…（非空时按「自定义预设模式」追加或覆盖）";
+            ta.style.cssText = "width:100%;box-sizing:border-box;min-height:76px;resize:vertical;padding:6px 8px;border-radius:6px;border:1px solid var(--ahr-line, rgba(255,255,255,0.1));background:var(--ahr-bg, #0e121b);color:var(--ahr-text, #eef2f8);font-size:calc(11.5px * var(--h3-font-scale, 1));line-height:1.45;";
+            ta.value = w.value ?? "";
+            ta.addEventListener("input", () => { w.value = ta.value; app.graph?.setDirtyCanvas(true, false); });
+            syncers.push(() => { ta.value = w.value ?? ""; });
+            cell.append(lbl, ta);
+        } else if (kind === "bool") {
+            cell.style.cssText = "display:flex;align-items:center;justify-content:flex-start;padding-top:14px;";
+            const b = document.createElement("button");
+            b.type = "button";
+            b.className = "ahp-tool";
+            b.style.cssText = "height:26px;padding:0 10px;border-radius:7px;border:1px solid color-mix(in srgb, var(--ahr-text, #eef2f8) 14%, transparent);cursor:pointer;font-size:11px;gap:5px;";
+            const renderBool = () => {
+                const on = Boolean(w.value);
+                b.classList.toggle("is-on", on);
+                b.textContent = `${on ? "✓ " : ""}${labelText}`;
+            };
+            renderBool();
+            b.addEventListener("click", () => {
+                w.value = !w.value;
+                renderBool();
+                app.graph?.setDirtyCanvas(true, false);
+            });
+            syncers.push(renderBool);
+            cell.append(b);
+        } else if (kind === "number") {
+            const inp = document.createElement("input");
+            inp.type = "number";
+            inp.style.cssText = ctrlStyle;
+            if (w.options?.min !== undefined) inp.min = w.options.min;
+            if (w.options?.max !== undefined) inp.max = w.options.max;
+            if (w.options?.step !== undefined) inp.step = w.options.step;
+            inp.value = w.value ?? "";
+            inp.addEventListener("change", () => {
+                const v = Number(inp.value);
+                if (!Number.isNaN(v)) w.value = v;
+                app.graph?.setDirtyCanvas(true, false);
+            });
+            syncers.push(() => { inp.value = w.value ?? ""; });
+            cell.append(lbl, inp);
+        } else {
+            const inp = document.createElement("input");
+            inp.type = "text";
+            inp.style.cssText = ctrlStyle;
+            inp.value = w.value ?? "";
+            inp.addEventListener("input", () => { w.value = inp.value; app.graph?.setDirtyCanvas(true, false); });
+            syncers.push(() => { inp.value = w.value ?? ""; });
+            cell.append(lbl, inp);
+        }
+        drawer.append(cell);
+    }
+
+    let mode = ""; // "", "adv", "help", "res"
+    const setMode = next => {
+        mode = mode === next ? "" : next;
+        drawer.style.display = mode === "adv" ? "grid" : "none";
+        helpPop.style.display = mode === "help" ? "block" : "none";
+        resultPop.style.display = mode === "res" ? "flex" : "none";
+        advBtn.classList.toggle("is-on", mode === "adv");
+        advBtn.textContent = mode === "adv" ? "高级选项 ▴" : "高级选项 ▾";
+        helpBtn.classList.toggle("is-on", mode === "help");
+        resultBtn.classList.toggle("is-on", mode === "res");
+    };
+    advBtn.addEventListener("click", () => setMode("adv"));
+    helpBtn.addEventListener("click", () => setMode("help"));
+    resultBtn.addEventListener("click", () => setMode("res"));
+
+    root.append(helpPop, resultPop, drawer);
+    return {
+        root,
+        isOpen: () => mode === "adv",
+        setLastResult: text => {
+            lastResultText = text || "";
+            resultArea.value = lastResultText;
+            node.properties = { ...node.properties, h3_llm_last_result: lastResultText };
+        },
+        sync: () => {
+            syncers.forEach(fn => fn());
+            resultArea.value = node.properties?.h3_llm_last_result || lastResultText || "";
+        },
+    };
+}
+
 function registerPromptNode(nodeType) {
     const created = nodeType.prototype.onNodeCreated;
     nodeType.prototype.onNodeCreated = function () {
@@ -416,7 +734,18 @@ function registerPromptNode(nodeType) {
             serialize: false, hideOnZoom: false, getMinHeight: () => 240,
         });
         widget.serialize = false;
-        this.size = [Math.max(this.size[0], 720), Math.max(this.size[1], 460)];
+        const llmPanel = buildLlmControlPanel(this, panel);
+        this.h3PromptLlm = llmPanel;
+        // Mount INSIDE panel.root (.ahr.ahp) so it shares exact theme tokens & fixed 44px height with zero gray gap!
+        panel.root.append(llmPanel.root);
+        this.size = [Math.max(this.size[0], 720), Math.max(this.size[1], 500)];
+        return result;
+    };
+    const executed = nodeType.prototype.onExecuted;
+    nodeType.prototype.onExecuted = function (message) {
+        const result = executed?.apply(this, arguments);
+        const res = message?.h3_llm_result?.[0];
+        if (typeof res === "string") this.h3PromptLlm?.setLastResult(res);
         return result;
     };
     const configure = nodeType.prototype.onConfigure;
@@ -425,6 +754,7 @@ function registerPromptNode(nodeType) {
         const field = this.widgets?.find(widget => widget.name === "text");
         if (field) this.h3Prompt?.setValue(field.value ?? "");
         this.h3Prompt?.setLanguage(this.properties?.h3_dialogue_language || "auto");
+        this.h3PromptLlm?.sync();
         // links are restored after every node is configured
         requestAnimationFrame(() => this.h3Prompt?.refresh());
         return result;
