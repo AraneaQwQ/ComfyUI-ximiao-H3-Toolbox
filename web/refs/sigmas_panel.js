@@ -154,14 +154,22 @@ export class TwoPassSigmasPanel {
         this.advBody = el("div", "ahsg-adv-body");
         this.advBody.hidden = true;
 
-        this.schedulerCtrl = this.buildSelectRow("scheduler", "Scheduler", null, "采样噪声调度器");
-        this.extraCtrl = this.buildIntStepperRow("extra_steps", "低噪加步", 0, 15, 1, "低噪阶段额外增加的细化步数，0 = 不加");
+        this.curveModeCtrl = this.buildSelectRow("curve_mode", "曲线模式", null, "共用切分：原版单曲线切分；独立完整曲线：一采完整 1→0，二采按 denoise 独立收敛");
+        this.secondDenoiseCtrl = this.buildFloatRow("second_denoise", "二采 denoise", 0.05, 1.0, 0.05, 0.55);
+        this.schedulerCtrl = this.buildSelectRow("scheduler", "一采 Scheduler", null, "一采采样噪声调度器（共用模式下作用于整条曲线）");
+        this.secondSchedulerCtrl = this.buildSelectRow("second_scheduler", "二采 Scheduler", null, "仅独立完整曲线模式下生效");
+        this.firstExtraCtrl = this.buildIntStepperRow("first_extra_steps", "一采低噪加步", 0, 15, 0, "仅独立完整曲线模式下生效，为一采增加低噪细化步数");
+        this.extraCtrl = this.buildIntStepperRow("extra_steps", "二采/低噪加步", 0, 15, 1, "低噪阶段额外增加的细化步数，0 = 不加");
         this.startSigmaCtrl = this.buildFloatRow("start_at_sigma", "加步起点 sigma", 0, 20, 0.01, 0.7);
         this.endSigmaCtrl = this.buildFloatRow("end_at_sigma", "加步终点 sigma", 0, 5, 0.01, 0.0);
         this.spacingCtrl = this.buildSelectRow("spacing", "加步分布", SPACING_LABELS, "低噪加步分布方式（cosine 越接近 0 越密）");
 
         this.advBody.append(
+            this.curveModeCtrl.row,
+            this.secondDenoiseCtrl.row,
             this.schedulerCtrl.row,
+            this.secondSchedulerCtrl.row,
+            this.firstExtraCtrl.row,
             this.extraCtrl.row,
             this.startSigmaCtrl.row,
             this.endSigmaCtrl.row,
@@ -351,6 +359,77 @@ export class TwoPassSigmasPanel {
             spacing,
         });
 
+        const curveMode = String(this.fields.get("curve_mode") || "共用切分");
+        const isIndependent = curveMode === "独立完整曲线";
+        const secondDenoise = clampFloat(this.fields.get("second_denoise"), 0.05, 1.0, 0.55);
+        const firstExtra = clampInt(this.fields.get("first_extra_steps"), 0, 15, 0);
+        this.secondDenoiseCtrl.row.hidden = !isIndependent;
+        this.secondSchedulerCtrl.row.hidden = !isIndependent;
+        this.firstExtraCtrl.row.hidden = !isIndependent;
+
+        if (isIndependent) {
+            const p1Info = previewSigmaPoints({
+                firstSteps: p1, secondSteps: 1, extraSteps: firstExtra, startAtSigma, endAtSigma, spacing,
+            });
+            const p2Info = previewSigmaPoints({
+                firstSteps: p2, secondSteps: 1, extraSteps: extra, startAtSigma, endAtSigma, spacing,
+            });
+            const total1 = p1 + firstExtra;
+            const total2 = p2 + extra;
+            this.curveTitle.replaceChildren(
+                document.createTextNode("独立曲线 · P1 "),
+                el("strong", "ahsg-curve-total", `${total1}步(1→0)`),
+                document.createTextNode(" · P2 "),
+                el("strong", "ahsg-curve-extra", `${total2}步(d=${secondDenoise.toFixed(2)})`),
+            );
+            this.legendExtra.hidden = (firstExtra + extra) <= 0;
+            const W = 316, H = 64, px = 22, py = 8;
+            const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, class: "ahsg-curve-svg", "aria-hidden": "true" });
+            // Sigma axis labels (1.0 / 0.5 / 0.0)
+            for (const [val, txt] of [[1.0, "1.0"], [0.5, "0.5"], [0.0, "0.0"]]) {
+                const y = (py + (1 - val) * (H - py * 2)).toFixed(1);
+                const t = svgEl("text", { x: "2", y: String(Number(y) + 3), fill: "currentColor", opacity: "0.45", "font-size": "7.5" });
+                t.textContent = txt;
+                svg.append(t);
+            }
+            const mkPts = (steps, ex, scale) => {
+                const arr = [];
+                for (let i = 0; i <= steps; i++) {
+                    const u = i / Math.max(1, steps);
+                    arr.push({ s: scale * Math.pow(1 - u, 1.35), isEx: false });
+                }
+                if (ex > 0) {
+                    const idx = arr.findIndex(pt => pt.s <= Math.min(scale, startAtSigma));
+                    if (idx >= 0) {
+                        const a = arr[idx].s;
+                        const tailN = arr.length - idx + ex;
+                        const head = arr.slice(0, idx);
+                        for (let j = 0; j < tailN; j++) {
+                            const u = tailN > 1 ? j / (tailN - 1) : 1;
+                            const f = spacing === "cosine" ? (1 - Math.cos(u * Math.PI)) / 2 : u;
+                            head.push({ s: a * (1 - f), isEx: j >= (arr.length - idx) });
+                        }
+                        return head;
+                    }
+                }
+                return arr;
+            };
+            const s1 = mkPts(p1, firstExtra, 1.0);
+            const s2 = mkPts(p2, extra, secondDenoise);
+            const toXY = (list) => list.map((pt, i) => ({
+                x: px + (i / Math.max(1, list.length - 1)) * (W - px - 8),
+                y: py + (1 - Math.max(0, Math.min(1, pt.s))) * (H - py * 2),
+                isEx: pt.isEx,
+            }));
+            const c1 = toXY(s1), c2 = toXY(s2);
+            svg.append(svgEl("path", { d: c1.map((c, i) => `${i ? "L" : "M"}${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(" "), class: "ahsg-path is-p1" }));
+            svg.append(svgEl("path", { d: c2.map((c, i) => `${i ? "L" : "M"}${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(" "), class: "ahsg-path is-p2" }));
+            for (const c of c1) svg.append(svgEl("circle", { cx: c.x.toFixed(1), cy: c.y.toFixed(1), r: "2.2", class: c.isEx ? "ahsg-dot is-ex" : "ahsg-dot is-p1" }));
+            for (const c of c2) svg.append(svgEl("circle", { cx: c.x.toFixed(1), cy: c.y.toFixed(1), r: "2.2", class: c.isEx ? "ahsg-dot is-ex" : "ahsg-dot is-p2" }));
+            this.curveHost.replaceChildren(svg);
+            return;
+        }
+
         const baseSteps = p1 + p2;
         const addedSteps = Math.max(0, totalSteps - baseSteps);
         if (addedSteps > 0) {
@@ -413,7 +492,11 @@ export class TwoPassSigmasPanel {
     render() {
         this.p1Row.sync();
         this.p2Row.sync();
+        this.curveModeCtrl.sync();
+        this.secondDenoiseCtrl.sync();
         this.schedulerCtrl.sync();
+        this.secondSchedulerCtrl.sync();
+        this.firstExtraCtrl.sync();
         this.extraCtrl.sync();
         this.startSigmaCtrl.sync();
         this.endSigmaCtrl.sync();
